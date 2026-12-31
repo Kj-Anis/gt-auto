@@ -11051,6 +11051,110 @@ def finish_proton_recovery_raw(page, port, password, proton_email=""):
             log(f"[proton] password DOM fallback warning: {de}")
         return False
 
+    def _auth_if_pw_modal(where=""):
+        """Password re-auth modal khula thakle password diye Authenticate kori."""
+        if not _pw_visible():
+            return False
+        log(f"[proton] password re-auth modal esheche ({where}); Authenticate korchi...")
+        if _fill_reauth_password(password):
+            _raw_click_element(page, auth_js, "Authenticate", wait=1.2)
+            t0 = time.time()
+            while time.time() - t0 < 10 and _pw_visible():
+                time.sleep(0.5)
+            time.sleep(0.8)
+            return True
+        return False
+
+    def _trigger_verify_with_email(addr, label_suffix=""):
+        """Recovery email unverified row theke Verify -> 'Verify with email'
+        click kore Proton verification mail pathay. Existing-unverified resume
+        path-e age ei click na korai temp-mail-e mail wait kora bhul chilo."""
+        try:
+            _raw_activate_page(port, "account.proton.me")
+            page.send("Page.bringToFront", {})
+        except Exception:
+            pass
+        time.sleep(0.5)
+        # 1) 'Verify with email' prompt already khula ache kina
+        v = _btn_state(vwe_js)
+        if not (v and not v.get("disabled")):
+            vr = _btn_state(verify_row_js)
+            if vr and not vr.get("disabled"):
+                log(
+                    f"[proton] recovery email row-er 'Verify' button click korchi"
+                    f"{label_suffix}..."
+                )
+                try:
+                    _raw_click_element(
+                        page,
+                        verify_row_js,
+                        "Verify",
+                        wait=1.5,
+                        verify_js="((" + vwe_js + ")) || !!document.querySelector('#password')",
+                        verify_timeout=5.0,
+                        attempts=2,
+                    )
+                except Exception as e:
+                    log(f"[proton] Verify row click warning: {e}")
+                time.sleep(0.8)
+            if _auth_if_pw_modal("Verify row-er por"):
+                t0 = time.time()
+                while time.time() - t0 < 5:
+                    if _btn_state(vwe_js):
+                        break
+                    time.sleep(0.4)
+        # 2) 'Verify with email' button asha porjonto wait (majhe pw modal ele auth)
+        t0 = time.time()
+        while time.time() - t0 < 8:
+            v = _btn_state(vwe_js)
+            if v and not v.get("disabled"):
+                break
+            if _pw_visible():
+                _auth_if_pw_modal("Verify with email-er age")
+                t0 = time.time()
+            time.sleep(0.4)
+        v = _btn_state(vwe_js)
+        if not (v and not v.get("disabled")):
+            log(
+                f"[proton] 'Verify with email' button pawa jayni{label_suffix}; "
+                f"page tail: {_page_tail()!r}"
+            )
+            return False
+        # 3) Click Verify with email (CDP click -> prompt ekhono khula thakle DOM fallback)
+        log(f"[proton] 'Verify with email' button click korchi{label_suffix}...")
+        r = None
+        try:
+            r = page.eval(
+                "(()=>{const e=(" + vwe_js + "); if(!e) return null;"
+                " e.scrollIntoView({block:'center'}); const b=e.getBoundingClientRect();"
+                " if(b.width<=0||b.height<=0) return null;"
+                " return {x:b.x+b.width/2,y:b.y+b.height/2};})()"
+            )
+        except Exception:
+            r = None
+        if r:
+            try:
+                page.click(r["x"], r["y"], human=False)
+            except Exception as e:
+                log(f"[proton] Verify with email CDP click warning: {e}")
+            time.sleep(1.0)
+        still = _btn_state(vwe_js)
+        if still and not still.get("disabled"):
+            log(
+                "[proton] 'Verify with email' CDP click-er por prompt ekhono khula; "
+                "DOM click fallback..."
+            )
+            try:
+                page.eval(
+                    "(()=>{const e=(" + vwe_js + "); if(e&&!e.disabled){e.click(); return true;} return false;})()"
+                )
+            except Exception as e:
+                log(f"[proton] Verify with email DOM click warning: {e}")
+            time.sleep(1.0)
+        _auth_if_pw_modal("Verify with email-er por")
+        log(f"[proton] Verify with email request pathano holo{label_suffix}.")
+        return True
+
     # 5-7) Recovery email fill + Add and verify + password re-auth +
     # 'Verify with email' prompt. Alias method loop: plus -> dot -> dot_plus
     # -> googlemail. Kono method-e Proton reject korle ba 'Verify with email'
@@ -11481,6 +11585,7 @@ def finish_proton_recovery_raw(page, port, password, proton_email=""):
     tried_links = set()
     tm_forward = None
     tm_baseline_ids = set()
+    existing_mail_ready = False
     if alias_source == "forward" and forward_source:
         try:
             tm_forward = _raw_temp_mail_connect(port)
@@ -11489,10 +11594,35 @@ def finish_proton_recovery_raw(page, port, password, proton_email=""):
                 r.get("id") for r in _raw_temp_mail_rows(tm_forward) if r.get("id")
             }
             if existing_unverified:
-                tm_baseline_ids = set()
+                rows_now = _raw_temp_mail_rows(tm_forward)
+                existing_mail_ready = any(
+                    any(
+                        k in (r.get("txt") or "").lower()
+                        for k in (
+                            "verify your recovery email",
+                            "verify.proton.me",
+                            "proton",
+                        )
+                    )
+                    for r in rows_now
+                )
+                tm_baseline_ids = {
+                    r.get("id")
+                    for r in rows_now
+                    if r.get("id")
+                    and not any(
+                        k in (r.get("txt") or "").lower()
+                        for k in (
+                            "verify your recovery email",
+                            "verify.proton.me",
+                            "proton",
+                        )
+                    )
+                }
                 log(
-                    "[temp-mail] existing unverified recovery email — inbox-e "
-                    "already asha verify mail use korbo (baseline skip)..."
+                    "[temp-mail] existing unverified recovery email ? non-Proton rows "
+                    f"baseline ({len(tm_baseline_ids)}); existing Proton verify mail: "
+                    f"{'ache' if existing_mail_ready else 'nei'}"
                 )
             else:
                 log(
@@ -11508,10 +11638,17 @@ def finish_proton_recovery_raw(page, port, password, proton_email=""):
         time.sleep(0.5)
         if v_attempt == 1:
             if existing_unverified:
-                log(
-                    "[proton] existing unverified recovery email — temp-mail inbox-e "
-                    "already asa verify mail/link collect korchi (resend skip)..."
-                )
+                if existing_mail_ready:
+                    log(
+                        "[temp-mail] existing unverified recovery email ? Proton verify "
+                        "mail already inbox-e ache; link collect korchi..."
+                    )
+                else:
+                    log(
+                        "[proton] existing unverified recovery email ? Proton-e "
+                        "'Verify with email' click kore verification mail trigger korchi..."
+                    )
+                    _trigger_verify_with_email(temp_email, " (existing unverified)")
             else:
                 if alias_source != "forward":
                     try:

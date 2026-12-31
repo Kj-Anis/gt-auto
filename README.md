@@ -287,8 +287,10 @@ unique plus-alias (`<gmail-base>+<tag>@gmail.com`; <tag> = alphabet+number mixed
 - **Unverified recovery email resume:** Proton recovery email page-এ আগেই কোনো
   recovery email যোগ হয়ে `Unverified` অবস্থায় থাকলে (input read-only, শুধু `Verify`
   button) script নতুন alias তৈরি না করে ওই email-ই verify করে। Forwarding alias
-  (`@revil.org`) হলে temp-mail inbox-এ আগে আসা Proton verify mail-এর link ব্যবহার
-  করে, তারপর status page-এ `Verified` confirm করে Back to inbox যায়।
+  (`@revil.org`) হলে আগে row-এর `Verify` → `Verify with email` click করে Proton
+  verification mail পাঠায় (password re-auth modal এলে Authenticate করে), তারপর
+  temp-mail inbox-এ আগে আসা বা নতুন আসা Proton verify mail-এর link ব্যবহার করে,
+  তারপর status page-এ `Verified` confirm করে Back to inbox যায়।
 - **Recovery email field focus fallback:** tab switch-এর পর hidden/background tab-এ
   raw keyboard focus miss হলে click-এর পর `document.activeElement` verify করা হয়;
   focus না হলে JS `focus()` fallback, তারপর raw typing ২ বার chesta kora হয়, tarpor
