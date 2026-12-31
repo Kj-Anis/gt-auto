@@ -215,10 +215,11 @@ unique plus-alias (`<gmail-base>+<tag>@gmail.com`; <tag> = alphabet+number mixed
    Public profile** click করে খোলে (UI path fail করলে direct URL fallback)।
    **Location default-e rakhe** (Bangladesh set kore na)। Update kore reload +
    public profile check kore।
-   - **Setup order random**: `SETUP_ORDER = "random"` ডিফল্টে ৬০% ক্ষেত্রে আগে
-     repo+file → পরে profile, ৪০% ক্ষেত্রে আগে profile → পরে repo। চাইলে
-     `"repo_first"` / `"profile_first"` ফিক্স করা যায়।
-6. **Dashboard rest + Repository create (random name)** — profile setup shesh
+    - **Setup order random (4 tasks)**: login-?? ?? profile setup, repo+file,
+      codespace, token ? ?? ??? task `random.shuffle()` ????? ???????? ???? random
+      order-? ???; ???? fixed order ???? ???? ???? profile-?? ??? codespace/token,
+      ???? ??? token, ???? ??? repo ? ?????? permutation possible?
+6. **Dashboard rest + Repository create (random name)** — repo/file task cholle age
    hole `https://github.com/dashboard` e giye 5–9 second scroll/pause kore
    somoy spend kore, tarpor `https://github.com/new` e jay. Sekhane shudhu
    `Repository name` (`REPO_NAMES` theke random) boshay; description,
@@ -416,8 +417,7 @@ Ei sompurno cycle koto bar loop korate chan? (0 = endless):
 | `THINK_PAUSE_RANGE` | `(3.0, 7.0)` | Field-er majhe "vabchi" pause (sec) — human thinking 3–7s |
 | `THINK_LONG_PAUSE_RANGE` | `(4.5, 7.0)` | Boro step-er age "vabchi" pause (sec) |
 | `THINK_TYPE_MIN_DELAY_MS` | `65` | Profile/repo field-e minimum typing delay (ms) |
-| `SETUP_ORDER` | `random` | `profile_first` / `repo_first` / `random` — age profile na repo+file |
-| `PROFILE_FIRST_PROB` | `0.40` | `SETUP_ORDER="random"` hole koto % profile first (baki repo first) |
+| Post-login order | `random.shuffle` | `profile`, `repo+file`, `codespace`, `token` ? ???????? completely random order, ???? fixed order ??? |
 | `HUMAN_LONG_BREAK_RANGE` | `(8.0, 18.0)` | Majhe majhe lomba rest (scroll/feed dekha) (sec) |
 | `HUMAN_SESSION_RANGE` | `(360, 840)` | Login-er por natural browsing session (6–14 min); `(0, 0)` = bondho |
 | `HUMAN_LOOK_RANGE` | `(1.2, 2.8)` | Notun page khola-r por dekhe neowa pause (sec) |

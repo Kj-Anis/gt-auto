@@ -40,11 +40,11 @@ What this program does (one new account per run):
        - After login spends 6-14 minutes naturally browsing GitHub (dashboard
          feed scroll, Explore, Notifications, own profile/repositories,
          settings page, occasional idle/away pauses — no star/follow/comment).
-       - Then either profile setup first, or repo+file first (SETUP_ORDER,
-         default "random": 60% repo_first / 40% profile_first), followed by
-         the other. Profile setup picks a random name from PROFILE_NAMES and a
-         random bio from PROFILE_BIOS with random.choice(), updates display
-         name and bio on settings/profile; location stays default
+       - Then profile setup, repo+file, codespace, token ? sob koyta task
+         protiti account-e random.shuffle diye random order-e chole (kono
+         fixed order nei). Profile setup picks a random name from PROFILE_NAMES
+         and a random bio from PROFILE_BIOS with random.choice(), updates
+         display name and bio on settings/profile; location stays default
          (PROFILE_LOCATION="").
        - Dashboard visit: after profile (or before repo) visits
          github.com/dashboard via avatar menu, scroll/pauses, then goes to
@@ -179,12 +179,9 @@ HUMAN_LOOK_RANGE = (1.2, 2.8)              # notun page khola-r por "dekhe neowa
 # (min_sec, max_sec); (0, 0) dile bondho
 HUMAN_SESSION_RANGE = (6 * 60, 14 * 60)
 
-# --- Profile setup vs Repository setup-er order ---
-# "profile_first" = age profile, pore repo
-# "repo_first"    = age repo + file, pore profile
-# "random"        = protiti account-e randomly (PROFILE_FIRST_PROB % profile first)
-SETUP_ORDER = "random"
-PROFILE_FIRST_PROB = 0.40
+# --- Post-login setup order ---
+# Profile setup, repo+file, codespace, token ? protiti account-e random.shuffle
+# diye completely random order-e cholbe (kono fixed order nei).
 
 MANUAL_CAPTCHA_TIMEOUT = 900      # seconds to wait for manual captcha solving
 DATADOME_MAX_ATTEMPTS = 4         # ek call-e DataDome drag koto-bar chesta korbe (manual chara auto)
@@ -8603,67 +8600,8 @@ def _do_repo_and_file_setup(page, username, email, password):
     return repo_url, blob_url
 
 
-def run_account_setup(page, context, username, email, password, display_name=None, bio=None):
-    """Login (if needed) -> natural browse -> random order e profile setup /
-    repository + file -> Jupyter Notebook codespace use/run/stop -> classic token."""
-    page.bring_to_front()
-    if not display_name:
-        display_name = random.choice(PROFILE_NAMES)
-    if not bio:
-        bio = random.choice(PROFILE_BIOS)
-    log(f"[profile] random selection for {email}: name={display_name!r} | bio={bio!r}")
-
-    # 1) Login
-    current = get_logged_in_user(page)
-    if current and current.lower() == username.lower():
-        log(f"[login] already logged in as {current}; login skip korchi.")
-    else:
-        github_login(page, username, password, username=username)
-    current = get_logged_in_user(page)
-    if not current or current.lower() != username.lower():
-        raise RuntimeError(
-            f"Login verify kora jayni: page-e logged in user {current!r}, expected {username!r}."
-        )
-    log(f"[verify] logged in user: OK -> {current}")
-    save_state(email, username=username, password=password, logged_in=True)
-
-    # Login-er por 5-15 second kono click/navigation na ? chupchap idle
-    idle_after_login = random.uniform(5.0, 15.0)
-    log(
-        f"[human] login-er por {idle_after_login:.1f}s kono kichu na kore idle bose thakchi..."
-    )
-    time.sleep(idle_after_login)
-    ensure_github_session(page, username, "login-er por idle")
-
-    # Login-er por sathe sathe kaj na kore GitHub-e natural browse
-    human_browse_session(page, username)
-    ensure_github_session(page, username, "natural browse shesh")
-
-    # 2) Profile setup vs Repository + file setup -- order randomly select hoy
-    if SETUP_ORDER in ("profile_first", "repo_first"):
-        order = SETUP_ORDER
-    else:
-        order = "profile_first" if random.random() < PROFILE_FIRST_PROB else "repo_first"
-    if order == "repo_first":
-        log(
-            f"[order] {email}: ei account-e age repository + file, tarpor profile setup korbo "
-            f"(SETUP_ORDER={SETUP_ORDER})."
-        )
-        repo_url, blob_url = _do_repo_and_file_setup(page, username, email, password)
-        _do_profile_setup(page, email, username, password, display_name, bio)
-    else:
-        log(
-            f"[order] {email}: ei account-e age profile setup, tarpor repository + file korbo "
-            f"(SETUP_ORDER={SETUP_ORDER})."
-        )
-        _do_profile_setup(page, email, username, password, display_name, bio)
-        repo_url, blob_url = _do_repo_and_file_setup(page, username, email, password)
-    save_state(email, password=password, setup_order_used=order)
-    ensure_github_session(page, username, "profile/repo setup shesh")
-
-    # 5) Jupyter Notebook codespace: use template -> wait until started -> stop it.
-    #    BEST-EFFORT: quota ses / codespace open na hole ei part skip kore
-    #    porer step (token) chaliye jabe.
+def _do_codespace_setup(page, context, username, email, password):
+    """Jupyter Notebook codespace: use template -> start -> stop (best-effort)."""
     human_think(
         page,
         *THINK_LONG_PAUSE_RANGE,
@@ -8706,7 +8644,7 @@ def run_account_setup(page, context, username, email, password, display_name=Non
         cs_err = f"{type(e).__name__}: {e}"
         log(
             f"[codespace] SKIP: codespace part complete kora gelo na ({cs_err[:240]}). "
-            "Quota ses / open na hole eta skip kore porer step (token) e jacchi..."
+            "Quota ses / open na hole eta skip kore porer task e jacchi..."
         )
         try:
             extra = {
@@ -8721,9 +8659,11 @@ def run_account_setup(page, context, username, email, password, display_name=Non
         except Exception:
             pass
         cs_label = f"SKIPPED ({'codespace ' + cs_full if cs_full else 'codespace open hoyni'}; {type(e).__name__})"
+    return cs_label
 
-    # 6) Classic personal access token (codespace scope, No expiration) -> txt file
-    # Variable (non-fixed) rest — kokhono choto, kokhono lomba.
+
+def _do_token_setup(page, email, username, password):
+    """Classic personal access token (codespace scope, No expiration) -> txt file."""
     human_varied_break(
         page,
         TOKEN_PRE_BREAK_BUCKETS,
@@ -8747,8 +8687,6 @@ def run_account_setup(page, context, username, email, password, display_name=Non
     )
     log(f"[token] {email}: token ready (note={token_note!r}) -> {TOKEN_FILE.name} [value hidden]")
 
-    # Token sothik vabe create hoyeche; ekhon page-e variable human-like somoy
-    # spend kori — duration + activity pattern protiti run-e alada hoy.
     human_look_around(
         page,
         *sorted((random.uniform(1.4, 2.6), random.uniform(2.8, 4.2))),
@@ -8765,6 +8703,83 @@ def run_account_setup(page, context, username, email, password, display_name=Non
         ),
     )
     log("[verify] token-er por extra somoy spend complete: OK")
+    return token_note
+
+
+def run_account_setup(page, context, username, email, password, display_name=None, bio=None):
+    """Login (if needed) -> natural browse -> random order e profile setup /
+    repository + file -> Jupyter Notebook codespace use/run/stop -> classic token."""
+    page.bring_to_front()
+    if not display_name:
+        display_name = random.choice(PROFILE_NAMES)
+    if not bio:
+        bio = random.choice(PROFILE_BIOS)
+    log(f"[profile] random selection for {email}: name={display_name!r} | bio={bio!r}")
+
+    # 1) Login
+    current = get_logged_in_user(page)
+    if current and current.lower() == username.lower():
+        log(f"[login] already logged in as {current}; login skip korchi.")
+    else:
+        github_login(page, username, password, username=username)
+    current = get_logged_in_user(page)
+    if not current or current.lower() != username.lower():
+        raise RuntimeError(
+            f"Login verify kora jayni: page-e logged in user {current!r}, expected {username!r}."
+        )
+    log(f"[verify] logged in user: OK -> {current}")
+    save_state(email, username=username, password=password, logged_in=True)
+
+    # Login-er por 5-15 second kono click/navigation na ? chupchap idle
+    idle_after_login = random.uniform(5.0, 15.0)
+    log(
+        f"[human] login-er por {idle_after_login:.1f}s kono kichu na kore idle bose thakchi..."
+    )
+    time.sleep(idle_after_login)
+    ensure_github_session(page, username, "login-er por idle")
+
+    # Login-er por sathe sathe kaj na kore GitHub-e natural browse
+    human_browse_session(page, username)
+    ensure_github_session(page, username, "natural browse shesh")
+
+    # 2) Post-login setup tasks: profile, repo+file, codespace, token ?
+    #    protiti account-e completely random order (kono fixed order nei).
+    tasks = ["profile", "repo", "codespace", "token"]
+    random.shuffle(tasks)
+    order_str = " -> ".join(tasks)
+    log(
+        f"[order] {email}: post-login flow random order -> {order_str} "
+        "(profile / repo+file / codespace / token)"
+    )
+    save_state(
+        email,
+        password=password,
+        setup_order_used=order_str,
+        post_login_order=order_str,
+    )
+    repo_url = ""
+    blob_url = ""
+    cs_label = "SKIPPED (codespace open hoyni)"
+    token_note = ""
+    for task_idx, task in enumerate(tasks, 1):
+        log(f"[order] {email}: task {task_idx}/{len(tasks)} -> {task}")
+        ensure_github_session(page, username, f"task '{task}' shuru korar age")
+        if task == "profile":
+            _do_profile_setup(page, email, username, password, display_name, bio)
+        elif task == "repo":
+            repo_url, blob_url = _do_repo_and_file_setup(page, username, email, password)
+        elif task == "codespace":
+            cs_label = _do_codespace_setup(page, context, username, email, password)
+        elif task == "token":
+            token_note = _do_token_setup(page, email, username, password)
+    ensure_github_session(page, username, "sob post-login task shesh")
+    save_state(
+        email,
+        password=password,
+        setup_order_used=order_str,
+        post_login_order=order_str,
+    )
+    log(f"[order] {email}: post-login flow complete -> {order_str}")
     return repo_url, blob_url, display_name, bio, cs_label, token_note
 
 
