@@ -302,6 +302,14 @@ unique plus-alias (`<gmail-base>+<tag>@gmail.com`; <tag> = alphabet+number mixed
   `Input.insertText` আর শেষ upay DOM native setter + `input`/`change` event দিয়ে
   password বসানো হয় (hidden/background tab-এ raw key event miss হলেও কাজ করে)।
   Resume-এর সময় modal আগে থেকেই খোলা থাকলে সেটিও আগে authenticate করা হয়।
+- **Fresh Proton signup/login field fallback:** Proton signup-এর username
+  (iframe), password, confirm password, verification email, verification code
+  এবং login display-name field-এও raw typing fail হলে trusted CDP
+  `Input.insertText` + DOM native setter fallback ব্যবহার করা হয়।
+- **Authenticate / Verify / Back-to-inbox clicks:** password re-auth-এর
+  `Authenticate`, recovery email row-এর `Verify`, `Verify with email` এবং
+  `Back to inbox` click hybrid verify (CDP click → state verify → DOM fallback)
+  দিয়ে করা হয়; retry path-ও একই helper ব্যবহার করে।
 - **Add and verify robust click:** forwarding alias দিয়ে recovery email add করার সময়
   script আগে input value + button enabled verify করে, তারপর hybrid click (CDP click →
   state change verify → DOM `element.click()` fallback) করে। Password re-auth modal

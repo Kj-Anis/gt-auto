@@ -11051,13 +11051,36 @@ def finish_proton_recovery_raw(page, port, password, proton_email=""):
             log(f"[proton] password DOM fallback warning: {de}")
         return False
 
+    def _click_authenticate(where=""):
+        """Authenticate button click + password modal close verify (CDP -> DOM)."""
+        pw_gone_js = (
+            "(()=>{const e=document.querySelector('#password'); if(!e) return true;"
+            " const r=e.getBoundingClientRect();"
+            " return !(r.width>0&&r.height>0);})()"
+        )
+        try:
+            _raw_click_element(
+                page,
+                auth_js,
+                "Authenticate",
+                wait=1.0,
+                verify_js=pw_gone_js,
+                verify_timeout=5.0,
+                attempts=3,
+                allow_dom=True,
+            )
+            return True
+        except Exception as e:
+            log(f"[proton] Authenticate click verify hoyni ({where}): {e}")
+            return False
+
     def _auth_if_pw_modal(where=""):
         """Password re-auth modal khula thakle password diye Authenticate kori."""
         if not _pw_visible():
             return False
         log(f"[proton] password re-auth modal esheche ({where}); Authenticate korchi...")
         if _fill_reauth_password(password):
-            _raw_click_element(page, auth_js, "Authenticate", wait=1.2)
+            _click_authenticate(where)
             t0 = time.time()
             while time.time() - t0 < 10 and _pw_visible():
                 time.sleep(0.5)
@@ -11234,7 +11257,7 @@ def finish_proton_recovery_raw(page, port, password, proton_email=""):
         )
         try:
             if _fill_reauth_password(password):
-                _raw_click_element(page, auth_js, "Authenticate", wait=1.2)
+                _click_authenticate("resume modal")
                 t_pw = time.time()
                 while time.time() - t_pw < 10 and _pw_visible():
                     time.sleep(0.5)
@@ -11399,7 +11422,7 @@ def finish_proton_recovery_raw(page, port, password, proton_email=""):
                         if ast and not ast.get("disabled"):
                             break
                         time.sleep(0.4)
-                    _raw_click_element(page, auth_js, "Authenticate", wait=1.2)
+                    _click_authenticate("main modal")
                     auth_clicks += 1
                     auth_done = True
                     log("[verify] Proton password authenticate click: OK")
@@ -11435,7 +11458,15 @@ def finish_proton_recovery_raw(page, port, password, proton_email=""):
             vr = _btn_state(verify_row_js)
             if vr and not vr.get("disabled") and not readd_done and not verify_try_done:
                 log("[proton] recovery email row-er 'Verify' button click korchi...")
-                _raw_click_element(page, verify_row_js, "Verify", wait=1.2)
+                _raw_click_element(
+                    page,
+                    verify_row_js,
+                    "Verify",
+                    wait=1.2,
+                    verify_js="((" + vwe_js + ")) || !!document.querySelector('#password')",
+                    verify_timeout=5.0,
+                    attempts=2,
+                )
                 verify_try_done = True
                 time.sleep(1.0)
                 continue
@@ -11656,7 +11687,7 @@ def finish_proton_recovery_raw(page, port, password, proton_email=""):
                     except Exception as e:
                         log(f"[gmail] baseline warning: {e}")
                         baseline = set()
-                _raw_click_element(page, vwe_js, "Verify with email", wait=2.5)
+                _trigger_verify_with_email(temp_email, " (add-er por)")
                 if alias_source == "forward":
                     log(
                         f"[proton] Verify with email click kora holo; temp-mail inbox-e forwarded "
@@ -11697,35 +11728,8 @@ def finish_proton_recovery_raw(page, port, password, proton_email=""):
                 time.sleep(4.0)
             except Exception:
                 pass
-            # Recovery page-e 'Verify' button (unverified row) thakle click kori;
-            # tarpor 'Verify with email' prompt ele setao click kori.
-            clicked_row_verify = False
-            try:
-                rv_state = _btn_state(verify_row_js)
-                if rv_state and not rv_state.get("disabled"):
-                    _raw_click_element(page, verify_row_js, "Verify", wait=1.5)
-                    clicked_row_verify = True
-            except Exception:
-                clicked_row_verify = False
-            vwe_clicked = False
-            t0 = time.time()
-            while time.time() - t0 < 12:
-                vs = _btn_state(vwe_js)
-                if vs and not vs.get("disabled"):
-                    _raw_click_element(page, vwe_js, "Verify with email", wait=2.0)
-                    vwe_clicked = True
-                    break
-                if _pw_visible():
-                    # password re-auth modal ele password diye Authenticate
-                    try:
-                        if _fill_reauth_password(password):
-                            _raw_click_element(page, auth_js, "Authenticate", wait=1.2)
-                    except Exception as e:
-                        log(f"[proton] retry re-auth modal warning: {e}")
-                time.sleep(0.7)
-            if not vwe_clicked and clicked_row_verify:
-                log("[proton] Verify row click-er por 'Verify with email' prompt asheni; abar chesta...")
-            log("[proton] retry verify email pathano holo; Gmail-er notun mail-er wait...")
+            _trigger_verify_with_email(temp_email, f" (retry {v_attempt}/3)")
+            log("[proton] retry verify email pathano holo; notun mail-er wait...")
 
         # 8) Forwarding alias hole temp-mail theke, nahole Gmail theke
         #    'Verify email' link ber kori
@@ -11871,7 +11875,16 @@ def finish_proton_recovery_raw(page, port, password, proton_email=""):
     back_js = "document.querySelector('a[data-testid=\"account:back-to-app\"]')"
     back_clicked = False
     try:
-        _raw_click_element(page, back_js, "Back to inbox", wait=1.5)
+        _raw_click_element(
+            page,
+            back_js,
+            "Back to inbox",
+            wait=1.5,
+            verify_js="location.href.includes('mail.proton.me')",
+            verify_timeout=5.0,
+            attempts=2,
+            required=False,
+        )
         back_clicked = True
     except Exception as e:
         log(f"[proton] Back to inbox button click warning: {e}")
@@ -12829,7 +12842,42 @@ def finish_proton_login_raw(page, expected_email, timeout=90):
             part = expected_email.split("@")[0]
             page.click(dn["x"], dn["y"], human=False)
             time.sleep(0.3)
+            try:
+                page.clear_focused_with_ctrl_a()
+            except Exception:
+                pass
+            time.sleep(0.15)
             page.type_text(part, delay_ms=55)
+            time.sleep(0.5)
+            got_dn = (
+                page.eval("(document.querySelector('#displayName')||{}).value || ''") or ""
+            ).strip()
+            if got_dn != part:
+                log("[proton] display name typing mismatch; insertText fallback...")
+                try:
+                    page.eval(
+                        "(()=>{const e=document.querySelector('#displayName');"
+                        " if(e){e.focus(); if(e.select)e.select();} return true;})()"
+                    )
+                    time.sleep(0.15)
+                    page.send("Input.insertText", {"text": part})
+                    time.sleep(0.5)
+                    got_dn = (
+                        page.eval("(document.querySelector('#displayName')||{}).value || ''") or ""
+                    ).strip()
+                except Exception as e:
+                    log(f"[proton] display name insertText warning: {e}")
+            if got_dn != part:
+                try:
+                    if _raw_fill_input(page, "#displayName", part):
+                        log("[proton] display name DOM fallback OK")
+                        got_dn = part
+                except Exception as e:
+                    log(f"[proton] display name DOM fallback warning: {e}")
+            if got_dn == part:
+                log("[verify] Proton display name field: OK")
+            else:
+                log(f"[proton] display name fill mismatch (len={len(got_dn or '')})")
             val = part
         cont = None
         t0 = time.time()
@@ -13288,6 +13336,68 @@ def start_proton_signup_raw(cdp, port):
             " return {x:r.x+r.width/2, y:r.y+r.height/2, w:r.width, h:r.height, txt:(e.innerText||'').slice(0,80)};})()"
         )
 
+    def fill_text_field(rect, selector, value, delay_ms, label, context_id=None):
+        """Raw CDP typing + hidden-tab/focus fallback: Input.insertText, tarpor
+        React-controlled field-e DOM native setter + events."""
+
+        def cur():
+            try:
+                return (
+                    page.eval(
+                        "(document.querySelector(" + json.dumps(selector) + ")||{}).value || ''",
+                        context_id=context_id,
+                    )
+                    or ""
+                ).strip()
+            except Exception:
+                return ""
+
+        page.click(rect["x"], rect["y"])
+        time.sleep(random.uniform(0.2, 0.4))
+        try:
+            page.clear_focused_with_ctrl_a()
+        except Exception:
+            pass
+        time.sleep(0.15)
+        page.type_text(value, delay_ms=delay_ms)
+        time.sleep(0.5)
+        if cur() == value:
+            return True
+        # Trusted CDP insertText (hidden/background tab-e raw key miss hole)
+        try:
+            page.eval(
+                "(()=>{const e=document.querySelector(" + json.dumps(selector) + ");"
+                " if(e){e.focus(); if(e.select)e.select();} return true;})()",
+                context_id=context_id,
+            )
+            time.sleep(0.15)
+            page.send("Input.insertText", {"text": value})
+            time.sleep(0.5)
+        except Exception as e:
+            log(f"[proton] {label} insertText fallback warning: {e}")
+        if cur() == value:
+            log(f"[proton] {label} Input.insertText fallback OK")
+            return True
+        # Last resort: DOM native setter + input/change events
+        try:
+            ok = page.eval(
+                "(()=>{const e=document.querySelector(" + json.dumps(selector) + "); if(!e) return false;"
+                " const proto=(e.tagName==='TEXTAREA')?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;"
+                " const setter=Object.getOwnPropertyDescriptor(proto,'value').set;"
+                " e.focus(); setter.call(e," + json.dumps(value) + ");"
+                " e.dispatchEvent(new Event('input',{bubbles:true}));"
+                " e.dispatchEvent(new Event('change',{bubbles:true})); return true;})()",
+                context_id=context_id,
+            )
+            time.sleep(0.4)
+            if ok and cur() == value:
+                log(f"[proton] {label} DOM fallback OK")
+                return True
+        except Exception as e:
+            log(f"[proton] {label} DOM fallback warning: {e}")
+        log(f"[proton] {label} fill mismatch (got len={len(cur())})")
+        return False
+
     # 1) Free plan card wait + select (helper function)
     select_proton_free_plan_raw(page)
 
@@ -13344,15 +13454,17 @@ def start_proton_signup_raw(cdp, port):
         ifr, inr = iframe_rects()
         if not ifr or not inr:
             raise RuntimeError("Proton username input rect pawa jayni.")
-        page.click(
-            ifr["x"] + inr["x"] + inr["w"] / 2,
-            ifr["y"] + inr["y"] + inr["h"] / 2,
+        fill_text_field(
+            {
+                "x": ifr["x"] + inr["x"] + inr["w"] / 2,
+                "y": ifr["y"] + inr["y"] + inr["h"] / 2,
+            },
+            "#username",
+            cand,
+            max(THINK_TYPE_MIN_DELAY_MS, 60),
+            f"username {cand}",
+            context_id=ctx_id,
         )
-        time.sleep(random.uniform(0.25, 0.5))
-        if attempt > 1:
-            page.clear_focused_with_ctrl_a()
-            time.sleep(0.15)
-        page.type_text(cand, delay_ms=max(THINK_TYPE_MIN_DELAY_MS, 60))
 
         ok = False
         t0 = time.time()
@@ -13399,9 +13511,14 @@ def start_proton_signup_raw(cdp, port):
         raise RuntimeError("Proton password field (#password) pawa jayni.")
     log("[human] Proton password likhchi...")
     human_pause(1.0, 2.0)
-    page.click(pw_rect["x"], pw_rect["y"])
-    time.sleep(random.uniform(0.2, 0.4))
-    page.type_text(PROTON_PASSWORD, delay_ms=max(THINK_TYPE_MIN_DELAY_MS, 65))
+    if not fill_text_field(
+        pw_rect,
+        "#password",
+        PROTON_PASSWORD,
+        max(THINK_TYPE_MIN_DELAY_MS, 65),
+        "password",
+    ):
+        raise RuntimeError("Proton password field fill verify kora jayni.")
     time.sleep(random.uniform(0.8, 1.5))
 
     cf_rect = None
@@ -13416,9 +13533,14 @@ def start_proton_signup_raw(cdp, port):
         raise RuntimeError("Proton confirm password field (#password-confirm) pawa jayni.")
     log("[human] Proton confirm password likhchi...")
     human_pause(0.8, 1.8)
-    page.click(cf_rect["x"], cf_rect["y"])
-    time.sleep(random.uniform(0.2, 0.4))
-    page.type_text(PROTON_PASSWORD, delay_ms=max(THINK_TYPE_MIN_DELAY_MS, 65))
+    if not fill_text_field(
+        cf_rect,
+        "#password-confirm",
+        PROTON_PASSWORD,
+        max(THINK_TYPE_MIN_DELAY_MS, 65),
+        "confirm password",
+    ):
+        raise RuntimeError("Proton confirm password field fill verify kora jayni.")
     time.sleep(random.uniform(0.8, 1.5))
     vals = page.eval(
         "({pw:document.querySelector('#password').value, cf:document.querySelector('#password-confirm').value})"
@@ -13675,9 +13797,14 @@ def start_proton_signup_raw(cdp, port):
     if not email_in_rect:
         raise RuntimeError("Proton verification email input (#email) pawa jayni.")
     log(f"[proton] verification email likhchi: {verify_email}")
-    page.click(email_in_rect["x"], email_in_rect["y"])
-    time.sleep(random.uniform(0.3, 0.6))
-    page.type_text(verify_email, delay_ms=max(THINK_TYPE_MIN_DELAY_MS, 55))
+    if not fill_text_field(
+        email_in_rect,
+        "#email",
+        verify_email,
+        max(THINK_TYPE_MIN_DELAY_MS, 55),
+        "verification email",
+    ):
+        raise RuntimeError("Proton verification email field fill verify fail.")
     time.sleep(random.uniform(0.6, 1.0))
     got_email = page.eval("(document.querySelector('#email')||{}).value || ''")
     if got_email.strip().lower() != verify_email.lower():
@@ -13735,9 +13862,8 @@ def start_proton_signup_raw(cdp, port):
     vr = rect_of(ver_js)
     if not vr:
         raise RuntimeError("Proton #verification input rect pawa jayni.")
-    page.click(vr["x"], vr["y"])
-    time.sleep(random.uniform(0.25, 0.5))
-    page.type_text(code, delay_ms=75)
+    if not fill_text_field(vr, "#verification", code, 75, "verification code"):
+        raise RuntimeError("Proton verification code field fill verify fail.")
     time.sleep(random.uniform(0.7, 1.1))
     got_code = page.eval("(document.querySelector('#verification')||{}).value || ''")
     if got_code.strip() != code:
