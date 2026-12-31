@@ -369,11 +369,23 @@ python -m pip install -r requirements.txt
 python github_signup.py
 ```
 
-Ba `run.bat` double click korun. Start-e jiggesh korbe:
+Ba `run.bat` double click korun. Start-e menu ashbe:
 
 ```
-Ei sompurno cycle koto bar loop korate chan? (0 = endless):
+Ki korte chan?
+  1 = GitHub account setup / resume chalu korun
+  2 = Opera browser-er sob data clear korun (Gmail login rekhe)
+  0 = Exit
+Menu choice [1/2/0] (default 1):
 ```
+
+- `1` (ba Enter) = GitHub account setup / resume chalu korbe; tarpor loop count jiggesh korbe:
+  `Ei sompurno cycle koto bar loop korate chan? (0 = endless):`
+- `2` (ba `c`/`clean`) = shudhu Opera browser-er sob data clear korbe (Gmail/Google login rekhe),
+  fresh Opera open korbe, tarpor exit korbe ? kono account setup chalabe na.
+- `0` (ba `q`) = exit.
+
+- Loop count: `1` = ekbar, `3` = tinbar, `0` = **endless** (jotokhon na Ctrl+C diye stop korchen).
 
 - `1` = ekbar, `3` = tinbar, `0` = **endless** (jotokhon na Ctrl+C diye stop korchen).
 - Protiti sompurno (successful) cycle-er por **random 20-25 minute rest** (`CYCLE_REST_RANGE = (20, 25)`, protiti cycle-e alada random value) niye abar notun loop shuru korbe. Proton IP-block hole rest age-er motoi 60 minute (`PROTON_BLOCK_REST_MINUTES`) থাকবে।
