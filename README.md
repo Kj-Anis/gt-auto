@@ -294,6 +294,12 @@ unique plus-alias (`<gmail-base>+<tag>@gmail.com`; <tag> = alphabet+number mixed
   focus না হলে JS `focus()` fallback, তারপর raw typing ২ বার chesta kora হয়, tarpor
   trusted CDP `Input.insertText`, আর শেষ upay React-controlled input-এ native value
   setter + `input`/`change`/`blur` event দেওয়া হয়।
+- **Password re-auth modal fallback:** recovery email add করার সময় Proton-এর
+  "Verify it's you" password modal এলে `#password` field-এ click focus verify +
+  JS focus fallback করা হয়, raw typing ২ বার chesta করা হয়, না হলে trusted CDP
+  `Input.insertText` আর শেষ upay DOM native setter + `input`/`change` event দিয়ে
+  password বসানো হয় (hidden/background tab-এ raw key event miss হলেও কাজ করে)।
+  Resume-এর সময় modal আগে থেকেই খোলা থাকলে সেটিও আগে authenticate করা হয়।
 - **Add and verify robust click:** forwarding alias দিয়ে recovery email add করার সময়
   script আগে input value + button enabled verify করে, তারপর hybrid click (CDP click →
   state change verify → DOM `element.click()` fallback) করে। Password re-auth modal

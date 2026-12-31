@@ -10940,6 +10940,117 @@ def finish_proton_recovery_raw(page, port, password, proton_email=""):
             log(f"[proton] {label} click verify hoyni: {e}")
             return False
 
+    def _pw_value():
+        try:
+            return page.eval("(document.querySelector('#password')||{}).value || ''") or ""
+        except Exception:
+            return ""
+
+    def _fill_reauth_password(password):
+        """Password re-auth modal-er #password field e password boshai.
+        Hidden/background tab e raw CDP key event miss hole trusted
+        Input.insertText, tarpor DOM native setter fallback use kori."""
+        try:
+            _raw_activate_page(port, "account.proton.me")
+            page.send("Page.bringToFront", {})
+        except Exception:
+            pass
+        time.sleep(0.5)
+        for pw_try in range(1, 3):
+            pr = page.eval(
+                "(()=>{const e=document.querySelector('#password'); if(!e) return null;"
+                " e.scrollIntoView({block:'center'}); const r=e.getBoundingClientRect();"
+                " if(r.width<=0||r.height<=0) return null;"
+                " return {x:r.x+r.width/2,y:r.y+r.height/2};})()"
+            )
+            if not pr:
+                time.sleep(0.5)
+                continue
+            try:
+                page.click(pr["x"], pr["y"], human=False)
+            except Exception:
+                pass
+            time.sleep(0.3)
+            focused = bool(
+                page.eval(
+                    "(()=>{const e=document.querySelector('#password');"
+                    " return !!(e && document.activeElement===e);})()"
+                )
+            )
+            if not focused:
+                log(
+                    f"[proton] password input click-e focus hoyni (try {pw_try}); "
+                    "JS focus fallback..."
+                )
+                try:
+                    page.eval(
+                        "(()=>{const e=document.querySelector('#password'); if(!e) return false;"
+                        " e.scrollIntoView({block:'center'}); e.focus(); return true;})()"
+                    )
+                except Exception:
+                    pass
+                time.sleep(0.25)
+            try:
+                page.clear_focused_with_ctrl_a()
+            except Exception:
+                pass
+            time.sleep(0.15)
+            try:
+                page.type_text(password, delay_ms=55 if pw_try == 1 else 75)
+            except Exception:
+                pass
+            time.sleep(0.5)
+            got_pw = _pw_value()
+            if got_pw == password:
+                log("[verify] Proton password field: OK (hidden)")
+                return True
+            log(
+                f"[proton] password field mismatch (typing try {pw_try}, "
+                f"len={len(got_pw)}); insertText fallback chesta..."
+            )
+            # Hidden/background tab e raw key event miss hole trusted CDP
+            # Input.insertText diye boshai (beforeinput/input event fire hoy).
+            try:
+                page.eval(
+                    "(()=>{const e=document.querySelector('#password');"
+                    " if(e){ e.focus(); } return true;})()"
+                )
+                time.sleep(0.15)
+                try:
+                    page.clear_focused_with_ctrl_a()
+                except Exception:
+                    pass
+                time.sleep(0.15)
+                page.send("Input.insertText", {"text": password})
+                time.sleep(0.5)
+                got_ins = _pw_value()
+                if got_ins == password:
+                    log("[verify] Proton password field: Input.insertText fallback OK (hidden)")
+                    return True
+                log(
+                    f"[proton] password field insertText mismatch "
+                    f"(len={len(got_ins)}); abar type korchi..."
+                )
+            except Exception as ie:
+                log(f"[proton] password Input.insertText warning: {ie}")
+        # Last resort: React-controlled input e native value setter + events.
+        try:
+            dom_ok = page.eval(
+                "(()=>{const e=document.querySelector('#password'); if(!e) return false;"
+                " const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;"
+                " set.call(e, " + json.dumps(password) + ");"
+                " e.dispatchEvent(new Event('input',{bubbles:true}));"
+                " e.dispatchEvent(new Event('change',{bubbles:true}));"
+                " e.focus(); return true;})()"
+            )
+            time.sleep(0.4)
+            if dom_ok and _pw_value() == password:
+                log("[verify] Proton password field: DOM input-event fallback OK (hidden)")
+                return True
+        except Exception as de:
+            log(f"[proton] password DOM fallback warning: {de}")
+        return False
+
     # 5-7) Recovery email fill + Add and verify + password re-auth +
     # 'Verify with email' prompt. Alias method loop: plus -> dot -> dot_plus
     # -> googlemail. Kono method-e Proton reject korle ba 'Verify with email'
@@ -11010,6 +11121,22 @@ def finish_proton_recovery_raw(page, port, password, proton_email=""):
     alias_source = ""
     forward_source = None
     vwe = None
+    # Resume state: agekar failed run theke password re-auth modal khula
+    # thakle age seta authenticate kori, tarpor page normal vabe use kori.
+    if _pw_visible():
+        log(
+            "[proton] Password re-auth modal already open (resume) — "
+            "password diye Authenticate korchi..."
+        )
+        try:
+            if _fill_reauth_password(password):
+                _raw_click_element(page, auth_js, "Authenticate", wait=1.2)
+                t_pw = time.time()
+                while time.time() - t_pw < 10 and _pw_visible():
+                    time.sleep(0.5)
+                time.sleep(0.6)
+        except Exception as e:
+            log(f"[proton] resume re-auth modal warning: {e}")
     _wait_email_input(12)
     # Existing unverified recovery email (resume state): e.g. alias already
     # added but verify mail link click/confirm baki. Ekane notun alias na baniye
@@ -11156,38 +11283,10 @@ def finish_proton_recovery_raw(page, port, password, proton_email=""):
                 if auth_clicks < 2:
                     if auth_clicks == 0:
                         log("[proton] password re-auth modal esheche; password diye Authenticate korchi...")
-                        typed_ok = False
-                        for pw_try in range(1, 3):
-                            pr = page.eval(
-                                "(()=>{const e=document.querySelector('#password'); if(!e) return null;"
-                                " e.scrollIntoView({block:'center'});"
-                                " const r=e.getBoundingClientRect();"
-                                " return {x:r.x+r.width/2,y:r.y+r.height/2};})()"
+                        if not _fill_reauth_password(password):
+                            raise RuntimeError(
+                                "Proton password field-e thik moto password boshano jayni."
                             )
-                            if not pr:
-                                break
-                            page.click(pr["x"], pr["y"], human=False)
-                            time.sleep(0.35)
-                            try:
-                                page.clear_focused_with_ctrl_a()
-                            except Exception:
-                                pass
-                            time.sleep(0.15)
-                            page.type_text(password, delay_ms=55 if pw_try == 1 else 75)
-                            time.sleep(0.5)
-                            got_pw = (
-                                page.eval("(document.querySelector('#password')||{}).value || ''") or ""
-                            )
-                            if got_pw == password:
-                                typed_ok = True
-                                log("[verify] Proton password field: OK (hidden)")
-                                break
-                            log(
-                                f"[proton] password field mismatch (try {pw_try}, "
-                                f"len={len(got_pw)}); abar type korchi..."
-                            )
-                        if not typed_ok:
-                            raise RuntimeError("Proton password field-e thik moto password boshano jayni.")
                     else:
                         log("[proton] password modal ekhono khula; Authenticate abar click korchi...")
                     t0 = time.time()
@@ -11482,19 +11581,10 @@ def finish_proton_recovery_raw(page, port, password, proton_email=""):
                 if _pw_visible():
                     # password re-auth modal ele password diye Authenticate
                     try:
-                        pr = page.eval(
-                            "(()=>{const e=document.querySelector('#password'); if(!e) return null;"
-                            " const r=e.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2};})()"
-                        )
-                        if pr:
-                            page.click(pr["x"], pr["y"], human=False)
-                            time.sleep(0.3)
-                            page.clear_focused_with_ctrl_a()
-                            page.type_text(password, delay_ms=55)
-                            time.sleep(0.4)
+                        if _fill_reauth_password(password):
                             _raw_click_element(page, auth_js, "Authenticate", wait=1.2)
-                    except Exception:
-                        pass
+                    except Exception as e:
+                        log(f"[proton] retry re-auth modal warning: {e}")
                 time.sleep(0.7)
             if not vwe_clicked and clicked_row_verify:
                 log("[proton] Verify row click-er por 'Verify with email' prompt asheni; abar chesta...")
