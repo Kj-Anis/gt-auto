@@ -15,6 +15,60 @@ def main(core):
     log("GitHub account setup automation (Opera + temp-mail + mail.thc.org)")
     log("=" * 64)
 
+    # Start menu: setup/resume chalu kora ba sudhu browser data clear kora
+    # (Gmail/Google login rekhe). Default (Enter) = 1 = setup/resume.
+    print("", flush=True)
+    print("Ki korte chan?", flush=True)
+    print("  1 = GitHub account setup / resume chalu korun", flush=True)
+    print("  2 = Opera browser-er sob data clear korun (Gmail login rekhe)", flush=True)
+    print("  0 = Exit", flush=True)
+    menu_choice = ""
+    while True:
+        try:
+            raw = input("Menu choice [1/2/0] (default 1): ").strip().lower()
+        except EOFError:
+            raw = ""
+        if raw == "":
+            menu_choice = "1"
+            break
+        if raw in ("1", "setup", "start"):
+            menu_choice = "1"
+            break
+        if raw in ("2", "c", "clean", "clear", "cleanup"):
+            menu_choice = "2"
+            break
+        if raw in ("0", "q", "quit", "exit"):
+            menu_choice = "0"
+            break
+        print("Sothik option din: 1 = setup/resume, 2 = browser data clear, 0 = exit.", flush=True)
+
+    if menu_choice == "0":
+        log("[menu] Exit kora holo.")
+        return 0
+
+    if menu_choice == "2":
+        log("[menu] Opera browser-er sob data clear korchi (Gmail/Google login rekhe)...")
+        opera_exe = core.find_opera()
+        if opera_exe is None:
+            log("[error] Opera install kora paini. Opera install kore abar run korun.")
+            return 1
+        profile_dir = core.find_opera_profile(opera_exe)
+        if profile_dir is None:
+            log("[error] Opera profile folder pawa jayni. Opera ekbar open kore abar try korun.")
+            return 1
+        log(f"[menu] Opera exe     : {opera_exe}")
+        log(f"[menu] Opera profile : {profile_dir}")
+        try:
+            rc = core._cycle_end_cleanup(opera_exe, profile_dir, True, False, True)
+            log(
+                f"[menu] Browser data clear complete (rc={rc}) — Gmail/Google login "
+                "rakha hoyeche ebong fresh Opera open kora hoyeche."
+            )
+            return 0
+        except Exception as e:
+            log(f"[error] Browser data clear fail: {type(e).__name__}: {e}")
+            return 1
+
     if not (
         getattr(core, "PASSWORD", "")
         and getattr(core, "PROTON_PASSWORD", "")
