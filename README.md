@@ -196,12 +196,15 @@ unique plus-alias (`<gmail-base>+<tag>@gmail.com`; <tag> = alphabet+number mixed
 4. **Login** — `github.com/login`-e username + password diye login; age onno
    account logged in thakle logout kore (Proton diye account create howar por
    `run_account_setup()` er prothom step hisebe ekhoni chole).
-5. **Profile setup (random name + bio)** — login-er por sathe sathe na giye
-   **৬–১৪ মিনিট random natural browsing** করে (`human_browse_session()`):
+5. **Profile setup (random name + bio)** — login-er por sathe sathe kono
+   settings/navigation na giye prothome **18–42 সেকেন্ড landing page scroll/look**
+   করে, তারপর **৬–১৪ মিনিট random natural browsing** করে (`human_browse_session()`):
    dashboard feed scroll, Explore, Notifications, নিজের profile/repositories,
    settings appearance page দেখা, মাঝে মাঝে ২০–৬০ সেকেন্ড idle/away — কোনো
    star/follow/comment করে না। তারপর `PROFILE_NAMES` (125) ও `PROFILE_BIOS`
    (120) থেকে `random.choice()` করে name + bio set করে।
+   Profile settings page এখন সরাসরি `page.goto` না করে **avatar menu → Settings →
+   Public profile** click করে খোলে (UI path fail করলে direct URL fallback)।
    **Location default-e rakhe** (Bangladesh set kore na)। Update kore reload +
    public profile check kore।
    - **Setup order random**: `SETUP_ORDER = "random"` ডিফল্টে ৬০% ক্ষেত্রে আগে
@@ -236,8 +239,10 @@ unique plus-alias (`<gmail-base>+<tag>@gmail.com`; <tag> = alphabet+number mixed
    - **Quota ses / limit / codespace open na hole ei codespace part-ta skip kore**
      porer step (classic token) chaliye jay; state-e `codespace_skipped` +
      `codespace_error` save hoy.
-9. **Classic token** — `https://github.com/settings/tokens` → Generate new token
-   (classic), Note, Expiration **No expiration**, scope শুধু **`codespace`**.
+9. **Classic token** ? avatar menu ? Settings ? Developer settings ? Personal
+   access tokens ? Tokens (classic) ? Generate new token (classic) click ???
+   token page ???? (???? step fail ???? direct `/settings/tokens/new` fallback),
+   ????? Note, Expiration **No expiration**, scope ???? **`codespace`**?
    Token `codespace_tokens.txt`-e save hoy (`email | username | token | note | created_at`)।
    Token-এর আগে-পরে সময়সূচি এখন **fixed নয়** — `human_varied_break()` weighted
    bucket + random uniform pick করে (প্রতিটি run-এ ভিন্ন duration ও ভিন্ন

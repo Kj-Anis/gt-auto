@@ -1556,6 +1556,16 @@ def human_browse_session(page, username=None):
         f"| {total:.0f}s) — feed/explore/notifications/profile dekhe..."
     )
     t_end = time.time() + total
+    # Login-er por sathe sathe kono navigation/click na ? prothome landing page-ta
+    # natural vabe scroll/kore dekhi (human login-er por er moto).
+    landing_dur = min(max(0.0, t_end - time.time()), random.uniform(18.0, 42.0))
+    if landing_dur > 2.0:
+        log(f"[browse] login-er por prothome landing page dekhe nicchi (~{landing_dur:.0f}s)...")
+        try:
+            _browse_scroll_page(page, landing_dur, "landing page scroll korchi")
+        except Exception:
+            time.sleep(landing_dur)
+    actions_done = 0
     pool = [
         "feed", "feed", "feed",
         "explore", "explore",
@@ -1572,7 +1582,11 @@ def human_browse_session(page, username=None):
         if remaining < 5:
             time.sleep(remaining)
             break
-        choices = [a for a in pool if a != last] or pool
+        choices = [
+            a
+            for a in pool
+            if a != last and not (a == "settings" and actions_done < 2)
+        ] or [a for a in pool if a != last] or pool
         act = random.choice(choices)
         last = act
         try:
@@ -1628,12 +1642,15 @@ def human_browse_session(page, username=None):
                 dur = min(t_end - time.time(), random.uniform(15, 40))
                 _browse_scroll_page(page, dur, "repositories list dekhe nicchi")
             elif act == "settings":
-                _browse_goto(
+                _goto_settings_via_ui(
                     page,
-                    ['a[href="/settings/appearance"]:visible'],
                     "https://github.com/settings/appearance",
-                    "Settings appearance page",
-                    expect_substr="/settings",
+                    "/settings/appearance",
+                    sidebar_selectors=(
+                        'a[href="/settings/appearance"]:visible',
+                        'a:has-text("Appearance")',
+                    ),
+                    log_label="Settings appearance page",
                 )
                 dur = min(t_end - time.time(), random.uniform(12, 30))
                 _browse_scroll_page(page, dur, "settings page dekhe nicchi")
@@ -1655,6 +1672,7 @@ def human_browse_session(page, username=None):
         except Exception as e:
             log(f"[browse] activity '{act}' warning: {e}")
             time.sleep(random.uniform(1.0, 2.5))
+        actions_done += 1
         time.sleep(random.uniform(0.8, 2.0))
     log("[browse] login-er por er natural browsing shesh: OK")
 
@@ -1716,6 +1734,210 @@ def goto_new_repo_like_human(page):
         pass
     log("[repo] fallback: direct https://github.com/new open korchi...")
     page.goto("https://github.com/new", wait_until="domcontentloaded", timeout=60000)
+    return True
+
+
+def _click_first_visible(page, selectors):
+    """Selectors list theke prothom visible locator return kore (na thakle None)."""
+    for sel in selectors:
+        try:
+            loc = page.locator(sel)
+            for i in range(min(loc.count(), 6)):
+                el = loc.nth(i)
+                try:
+                    if el.is_visible():
+                        return el
+                except Exception:
+                    continue
+        except Exception:
+            continue
+    return None
+
+
+def _goto_settings_via_ui(
+    page,
+    target_url,
+    target_substr,
+    sidebar_selectors=(),
+    log_label="settings",
+):
+    """Avatar menu -> Settings -> sidebar link click kore target page-e jay.
+    UI path fail korle direct URL fallback (kintu age human-like click chesta)."""
+    log(f"[human] avatar menu theke {log_label} e jabo...")
+    try:
+        opener = _click_first_visible(
+            page,
+            (
+                'button[aria-label*="user" i]:visible',
+                'summary[aria-label*="user" i]:visible',
+                'summary[aria-label*="profile" i]:visible',
+                ".AppHeader-user:visible",
+                "header img.avatar:visible",
+            ),
+        )
+        if opener is not None:
+            human_pause(0.4, 0.9)
+            human_mouse_click(page, opener, reason="avatar menu open korchi")
+            time.sleep(random.uniform(0.8, 1.6))
+            settings_link = _click_first_visible(
+                page,
+                (
+                    'a[href="/settings/profile"]:visible',
+                    'a[href="/settings"]:visible',
+                    '[role="menuitem"]:has-text("Settings")',
+                    'a:has-text("Settings")',
+                ),
+            )
+            if settings_link is not None:
+                human_mouse_click(page, settings_link, reason="'Settings' link click korchi")
+                t0 = time.time()
+                while time.time() - t0 < 15:
+                    if "/settings" in (page.url or ""):
+                        break
+                    time.sleep(0.5)
+            if "/settings" in (page.url or ""):
+                log(f"[human] Settings page-e poushalam: {page.url}")
+                time.sleep(random.uniform(0.8, 1.5))
+                if target_substr and target_substr in (page.url or ""):
+                    return True
+                if sidebar_selectors:
+                    side = _click_first_visible(page, sidebar_selectors)
+                    if side is not None:
+                        human_mouse_click(page, side, reason=f"{log_label} link click korchi")
+                        t0 = time.time()
+                        while time.time() - t0 < 12:
+                            if target_substr in (page.url or ""):
+                                break
+                            time.sleep(0.5)
+                        if target_substr in (page.url or ""):
+                            log(f"[human] {log_label} page-e poushalam: {page.url}")
+                            return True
+    except Exception as e:
+        log(f"[human] {log_label} UI navigation warning: {e}")
+    try:
+        page.keyboard.press("Escape")
+    except Exception:
+        pass
+    log(f"[human] fallback: direct {target_url} open korchi...")
+    page.goto(target_url, wait_until="domcontentloaded", timeout=60000)
+    return True
+
+
+def goto_token_settings_like_human(page):
+    """Avatar menu -> Settings -> Developer settings -> Personal access
+    tokens -> Tokens (classic) -> Generate new token (classic); kono step
+    fail korle direct /settings/tokens/new fallback."""
+    target_url = "https://github.com/settings/tokens/new"
+    log("[token] avatar menu theke Settings -> Developer settings -> token page e jabo...")
+    try:
+        opener = _click_first_visible(
+            page,
+            (
+                'button[aria-label*="user" i]:visible',
+                'summary[aria-label*="user" i]:visible',
+                'summary[aria-label*="profile" i]:visible',
+                ".AppHeader-user:visible",
+                "header img.avatar:visible",
+            ),
+        )
+        if opener is not None:
+            human_pause(0.4, 0.9)
+            human_mouse_click(page, opener, reason="avatar menu open korchi")
+            time.sleep(random.uniform(0.8, 1.6))
+            settings_link = _click_first_visible(
+                page,
+                (
+                    'a[href="/settings/profile"]:visible',
+                    'a[href="/settings"]:visible',
+                    '[role="menuitem"]:has-text("Settings")',
+                ),
+            )
+            if settings_link is not None:
+                human_mouse_click(page, settings_link, reason="'Settings' link click korchi")
+                t0 = time.time()
+                while time.time() - t0 < 15:
+                    if "/settings" in (page.url or ""):
+                        break
+                    time.sleep(0.5)
+            if "/settings" in (page.url or ""):
+                time.sleep(random.uniform(0.8, 1.5))
+                dev = _click_first_visible(
+                    page,
+                    (
+                        'a[href="/settings/developers"]:visible',
+                        'a[href="/settings/apps"]:visible',
+                        'a:has-text("Developer settings")',
+                    ),
+                )
+                if dev is not None:
+                    human_mouse_click(page, dev, reason="'Developer settings' link click korchi")
+                    time.sleep(random.uniform(1.2, 2.0))
+                    pat = _click_first_visible(
+                        page,
+                        (
+                            'a:has-text("Personal access tokens")',
+                            'summary:has-text("Personal access tokens")',
+                        ),
+                    )
+                    if pat is not None:
+                        human_mouse_click(page, pat, reason="'Personal access tokens' click korchi")
+                        time.sleep(random.uniform(0.9, 1.6))
+                        classic = _click_first_visible(
+                            page,
+                            (
+                                'a:has-text("Tokens (classic)")',
+                                'a[href="/settings/tokens"]:visible',
+                            ),
+                        )
+                        if classic is not None:
+                            human_mouse_click(page, classic, reason="'Tokens (classic)' click korchi")
+                            t0 = time.time()
+                            while time.time() - t0 < 12:
+                                u = page.url or ""
+                                if "/settings/tokens" in u and "/new" not in u:
+                                    break
+                                time.sleep(0.5)
+                            time.sleep(random.uniform(0.8, 1.5))
+                            gen = _click_first_visible(
+                                page,
+                                (
+                                    'a:has-text("Generate new token")',
+                                    'summary:has-text("Generate new token")',
+                                    'button:has-text("Generate new token")',
+                                ),
+                            )
+                            if gen is not None:
+                                human_mouse_click(page, gen, reason="'Generate new token' click korchi")
+                                time.sleep(random.uniform(0.8, 1.5))
+                                gen2 = _click_first_visible(
+                                    page,
+                                    (
+                                        'a:has-text("Generate new token (classic)")',
+                                        'a[href="/settings/tokens/new"]:visible',
+                                    ),
+                                )
+                                if gen2 is not None:
+                                    human_mouse_click(
+                                        page,
+                                        gen2,
+                                        reason="'Generate new token (classic)' click korchi",
+                                    )
+                                    t0 = time.time()
+                                    while time.time() - t0 < 12:
+                                        if "/settings/tokens/new" in (page.url or ""):
+                                            break
+                                        time.sleep(0.5)
+    except Exception as e:
+        log(f"[token] UI navigation warning: {e}")
+    if "/settings/tokens/new" in (page.url or ""):
+        log(f"[token] UI click diye token page-e poushalam: {page.url}")
+        return True
+    try:
+        page.keyboard.press("Escape")
+    except Exception:
+        pass
+    log(f"[token] fallback: direct {target_url} open korchi...")
+    page.goto(target_url, wait_until="domcontentloaded", timeout=60000)
     return True
 
 
@@ -6654,7 +6876,16 @@ def setup_profile(page, username, display_name=None, bio=None):
     for round_no in range(1, 4):
         human_think(page, *THINK_LONG_PAUSE_RANGE, reason="profile settings e jabo")
         log(f"[profile] profile settings open korchi... (round {round_no})")
-        page.goto("https://github.com/settings/profile", wait_until="domcontentloaded", timeout=60000)
+        _goto_settings_via_ui(
+            page,
+            "https://github.com/settings/profile",
+            "/settings/profile",
+            sidebar_selectors=(
+                'a[href="/settings/profile"]:visible',
+                'a:has-text("Public profile")',
+            ),
+            log_label="profile settings",
+        )
         try:
             page.locator("#user_display_name").first.wait_for(state="visible", timeout=20000)
         except Exception:
@@ -7849,8 +8080,8 @@ def generate_codespace_token(page, email, username):
 
     page.bring_to_front()
     human_think(page, 1.2, 2.8, reason="token settings page e jaoar age ektu rest nicchi")
-    log("[token] https://github.com/settings/tokens/new open korchi...")
-    page.goto("https://github.com/settings/tokens/new", wait_until="domcontentloaded", timeout=60000)
+    log("[token] avatar menu diye token settings page open korchi...")
+    goto_token_settings_like_human(page)
     note_in = page.locator("#oauth_access_description")
     try:
         note_in.wait_for(state="visible", timeout=20000)
