@@ -20,3 +20,8 @@ debug/
 __pycache__/
 *.pyc
 flow/__pycache__/
+
+# Linux runtime / local
+.venv/
+browser_profile/
+logs/

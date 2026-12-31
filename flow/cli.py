@@ -18,15 +18,19 @@ def main(core):
     if not (
         getattr(core, "PASSWORD", "")
         and getattr(core, "PROTON_PASSWORD", "")
-        and getattr(core, "GMAIL_VERIFY_BASE", "")
     ):
         log(
-            "[error] PASSWORD / PROTON_PASSWORD / GMAIL_VERIFY_BASE set nei — "
+            "[error] PASSWORD / PROTON_PASSWORD set nei — "
             "github_signup.py-er pashe config_local.py (gitignored) banan "
-            "othoba GITHUB_PASSWORD / PROTON_PASSWORD / GMAIL_VERIFY_BASE "
-            "environment variable set korun."
+            "othoba GITHUB_PASSWORD / PROTON_PASSWORD environment variable set korun."
         )
         return 1
+    if not getattr(core, "GMAIL_VERIFY_BASE", ""):
+        log(
+            "[warn] GMAIL_VERIFY_BASE set kora nei — temp-mail + mail.thc.org "
+            "forwarding alias primary path use hobe; Gmail fallback dorkar hole "
+            "config_local.py-te GMAIL_VERIFY_BASE din."
+        )
 
     # Shuru-tei open Opera-er flow state detect kore dekhi (resume possible?)
     open_port = detector.find_open_opera_port()

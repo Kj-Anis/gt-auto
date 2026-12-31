@@ -47,7 +47,10 @@ def find_open_opera_port():
         for proc in psutil.process_iter(["name", "cmdline"]):
             try:
                 name = (proc.info.get("name") or "").lower()
-                if "opera" not in name:
+                if not any(
+                    k in name
+                    for k in ("opera", "chrom", "chrome", "headless_shell")
+                ):
                     continue
                 cmd = " ".join(proc.info.get("cmdline") or [])
                 if "--type=" in cmd:
@@ -543,7 +546,10 @@ def opera_process_running():
         for proc in psutil.process_iter(["name", "cmdline"]):
             try:
                 name = (proc.info.get("name") or "").lower()
-                if "opera" not in name:
+                if not any(
+                    k in name
+                    for k in ("opera", "chrom", "chrome", "headless_shell")
+                ):
                     continue
                 cmd = " ".join(proc.info.get("cmdline") or [])
                 if "--type=" in cmd:

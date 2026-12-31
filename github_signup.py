@@ -156,6 +156,12 @@ THC_CONSOLE_URL = "https://mail.thc.org/console"   # purono flow (ekhon use hoy 
 TEMP_MAIL_URL = "https://temp-mail.org/en/"
 ALIAS_DOMAIN = "revil.org"        # mail.thc.org e sob somoy ei domain use hobe
 
+# --- Browser / display mode (cross-platform: Opera on Windows, Chromium on Linux) ---
+GT_BROWSER = os.environ.get("GT_BROWSER", "").strip().lower()   # "chromium" | "opera" | "" (auto)
+GT_HEADLESS = os.environ.get("GT_HEADLESS", "").strip().lower() in ("1", "true", "yes", "on")
+GT_PROFILE_DIR = os.environ.get("GT_PROFILE_DIR", "").strip()
+GT_WINDOW_SIZE = os.environ.get("GT_WINDOW_SIZE", "").strip() or ("1920,1080" if GT_HEADLESS else "1600,1000")
+
 # --- Human-like speed (robot-er moto fast na lage) ---
 HUMAN_LIKE_SPEED = True            # False = purano fast typing
 HUMAN_TYPE_MIN_DELAY_MS = 45       # protiti character-er minimum typing delay (ms)
@@ -1929,8 +1935,83 @@ def dump_debug(page, name):
 # ---------------------------------------------------------------------------
 # Opera discovery / launch
 # ---------------------------------------------------------------------------
+IS_WINDOWS = os.name == "nt"
+LINUX_BROWSER_NAMES = (
+    "operadriver",
+    "opera",
+    "chromium",
+    "chromium-browser",
+    "google-chrome",
+    "google-chrome-stable",
+    "brave-browser",
+    "microsoft-edge",
+)
+
+
+def browser_is_headless():
+    return os.environ.get("GT_HEADLESS", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _linux_profile_dir():
+    if GT_PROFILE_DIR:
+        return Path(GT_PROFILE_DIR).expanduser().resolve()
+    return (BASE_DIR / "browser_profile").resolve()
+
+
+def _linux_browser_pids():
+    """PIDs of the automation browser on Linux (Chromium/Chrome/Opera)."""
+    roots = {str(_linux_profile_dir()).lower(), str(BASE_DIR).lower()}
+    wanted = {"opera", "chromium", "chrome", "google-chrome", "google-chrome-stable",
+              "brave-browser", "headless_shell", "chrome_crashpad_handler"}
+    pids = []
+    for p in psutil.process_iter(["pid", "name", "cmdline"]):
+        try:
+            name = (p.info.get("name") or "").lower()
+            cmd = " ".join(p.info.get("cmdline") or []).lower()
+            if name.startswith("opera"):
+                pids.append(p.info["pid"])
+                continue
+            if name not in wanted and "chrom" not in name:
+                continue
+            if "--type=" in cmd:
+                continue
+            if any(r in cmd for r in roots) or "--remote-debugging-port" in cmd:
+                pids.append(p.info["pid"])
+        except Exception:
+            continue
+    return pids
+
+
 def find_opera():
-    """Return the Opera opera.exe path, or launcher.exe as fallback."""
+    """Return the browser executable path (Opera on Windows, Chromium on Linux)."""
+    if not IS_WINDOWS:
+        cands = []
+        if GT_BROWSER:
+            cands.append(GT_BROWSER)
+        env_bin = os.environ.get("GT_BROWSER_BIN", "").strip()
+        if env_bin:
+            cands.append(env_bin)
+        for exe_name in LINUX_BROWSER_NAMES:
+            found = shutil.which(exe_name)
+            if found:
+                cands.append(found)
+        cands.extend([
+            "/usr/bin/chromium",
+            "/usr/bin/chromium-browser",
+            "/usr/bin/google-chrome",
+            "/usr/bin/google-chrome-stable",
+            "/usr/bin/opera",
+            "/snap/bin/chromium",
+        ])
+        for c in cands:
+            try:
+                p = Path(os.path.expanduser(str(c)))
+            except Exception:
+                continue
+            if p.is_file():
+                return p
+        return None
+
     candidates = []
 
     # 1) Registry
@@ -1982,8 +2063,6 @@ def find_opera():
 
     # 3) PATH
     try:
-        import shutil
-
         for exe_name in ("opera", "opera.exe"):
             found = shutil.which(exe_name)
             if found:
@@ -2016,7 +2095,14 @@ def find_opera():
 
 
 def find_opera_profile(opera_exe):
-    """Return Opera's user-data directory (the one that contains 'Default')."""
+    """Return the browser user-data directory (the one that contains 'Default')."""
+    if not IS_WINDOWS:
+        p = _linux_profile_dir()
+        try:
+            p.mkdir(parents=True, exist_ok=True)
+        except Exception:
+            pass
+        return p
     appdata = Path(os.environ.get("APPDATA", ""))
     base = appdata / "Opera Software"
     exe_lower = str(opera_exe or "").lower()
@@ -2262,6 +2348,8 @@ def clear_opera_profile_data(profile_dir):
 
 
 def opera_pids():
+    if not IS_WINDOWS:
+        return _linux_browser_pids()
     pids = []
     for p in psutil.process_iter(["pid", "name"]):
         try:
@@ -2273,9 +2361,29 @@ def opera_pids():
 
 
 def close_running_opera():
-    """Close all running Opera processes (gracefully first, then forcefully)."""
+    """Close all running automation browser processes (gracefully first, then forcefully)."""
     if not opera_pids():
         return True
+
+    if not IS_WINDOWS:
+        for pid in opera_pids():
+            try:
+                psutil.Process(pid).terminate()
+            except Exception:
+                pass
+        t0 = time.time()
+        while time.time() - t0 < 10:
+            if not opera_pids():
+                return True
+            time.sleep(0.5)
+        log("[opera] forcing remaining browser processes to close...")
+        for pid in opera_pids():
+            try:
+                psutil.Process(pid).kill()
+            except Exception:
+                pass
+        time.sleep(1.0)
+        return not opera_pids()
 
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
@@ -2345,7 +2453,43 @@ def wait_for_cdp(port, timeout=60):
     return False
 
 
+def _linux_browser_args(profile_dir, extra=None):
+    args = [
+        f"--user-data-dir={profile_dir}",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-session-crashed-bubble",
+        "--hide-crash-restore-bubble",
+        "--no-sandbox",
+        "--disable-dev-shm-usage",
+        "--enable-unsafe-swiftshader",
+        "--disable-blink-features=AutomationControlled",
+        "--disable-features=Translate,MediaRouter,OptimizationHints",
+        "--password-store=basic",
+        "--disable-background-networking",
+        "--disable-default-apps",
+        "--mute-audio",
+    ]
+    if browser_is_headless():
+        args += ["--headless=new", f"--window-size={GT_WINDOW_SIZE}", "--hide-scrollbars"]
+    else:
+        args += ["--window-position=0,0", f"--window-size={GT_WINDOW_SIZE}"]
+    if extra:
+        args += list(extra)
+    args.append("about:blank")
+    return args
+
+
 def launch_opera(opera_exe, profile_dir, port):
+    if not IS_WINDOWS:
+        args = [str(opera_exe), f"--remote-debugging-port={port}"] + _linux_browser_args(profile_dir)
+        return subprocess.Popen(
+            args,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
     args = [
         str(opera_exe),
         f"--remote-debugging-port={port}",
@@ -2502,7 +2646,16 @@ def enforce_single_maximized_opera(port, keep_substr="account.proton.me/mail/sig
 
 
 def launch_fresh_opera_window(opera_exe, profile_dir):
-    """Open a clean/fresh Opera window (no remote debugging) after data wipe."""
+    """Open a clean/fresh browser window (no remote debugging) after data wipe."""
+    if not IS_WINDOWS:
+        args = [str(opera_exe)] + _linux_browser_args(profile_dir)
+        return subprocess.Popen(
+            args,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
     args = [
         str(opera_exe),
         f"--user-data-dir={profile_dir}",
@@ -4194,8 +4347,9 @@ def _human_slide_drag(page, sb, tb, attempt=1):
     sx = sb["x"] + sb["width"] * plan["start_frac_x"]
     sy = sb["y"] + sb["height"] * plan["start_frac_y"]
     if tb is not None:
-        base_x = tb["x"] + tb["width"]
-        ex = base_x + plan["target_extra"]
+        # Handle (sb) must travel so its left edge aligns with target left edge:
+        # pointer delta = target.x - handle.x (both are the same width).
+        ex = sx + (tb["x"] - sb["x"]) + random.uniform(0.0, 2.0)
         ey = tb["y"] + tb["height"] * random.uniform(0.42, 0.58)
     else:
         ex = sx + plan["fallback_dist"]
@@ -4282,19 +4436,136 @@ def _human_slide_drag(page, sb, tb, attempt=1):
             time.sleep(random.uniform(plan["event_delay_lo"], plan["event_delay_hi"]))
     time.sleep(plan["release_pause"])
 
-    # 4) Seshe ektu dan dike push (up-down shake soho) + release
-    push_extra = plan["push_extra"]
+    # 4) Overshoot theke target-e settle (choto back-adjust) + release
     steps_push = plan["push_steps"]
+    settle_x = ex + random.uniform(0.0, 1.5)
     for i in range(1, steps_push + 1):
+        q = i / steps_push
         page.mouse.move(
-            last_x + push_extra * i / steps_push,
-            last_y + direction * random.uniform(1.0, 4.5) * (1 if i % 2 else -1),
+            last_x + (settle_x - last_x) * q,
+            last_y + direction * random.uniform(0.6, 2.4) * (1 if i % 2 else -1) * (1 - q * 0.6),
         )
         time.sleep(random.uniform(0.010, 0.028))
-    time.sleep(random.uniform(0.08, 0.22))
+    time.sleep(random.uniform(0.08, 0.20))
 
     # 5) Release
     page.mouse.up()
+
+
+def _pyautogui_slide_drag(page, sb, tb, attempt=1):
+    """Real OS mouse (pyautogui) diye DataDome slider drag — headed mode-e
+    CDP synthetic input-er bodole physical pointer use kore. Returns True if
+    drag performed, False if display/offset unavailable (caller falls back)."""
+    import pyautogui
+
+    pyautogui.FAILSAFE = False
+    pyautogui.PAUSE = 0.012
+    try:
+        off = _pyautogui_screen_offset(page, None, None)
+    except Exception:
+        off = None
+    if off is None:
+        return False
+    ox, oy = off
+
+    def mv(x, y):
+        pyautogui.moveTo(ox + x, oy + y, _pause=False)
+
+    plan = _make_human_drag_plan(attempt=attempt)
+    log(
+        f"[datadome] OS-mouse drag pattern: {plan['profile']} | dur={plan['duration']:.2f}s | "
+        f"wave={plan['wave_amp']:.1f}px x {plan['wave_cycles']:.1f} | hold={plan['hold']:.2f}s"
+    )
+    sx = sb["x"] + sb["width"] * plan["start_frac_x"]
+    sy = sb["y"] + sb["height"] * plan["start_frac_y"]
+    if tb is not None:
+        # Handle (sb) must travel so its left edge aligns with target left edge:
+        # pointer delta = target.x - handle.x (both are the same width).
+        ex = sx + (tb["x"] - sb["x"]) + random.uniform(0.0, 2.0)
+        ey = tb["y"] + tb["height"] * random.uniform(0.42, 0.58)
+    else:
+        ex = sx + plan["fallback_dist"]
+        ey = sy
+
+    ang = plan["approach_angle"]
+    dist = plan["approach_dist"]
+    start_x = sx - math.cos(ang) * dist
+    start_y = sy + math.sin(ang) * dist
+    mv(start_x, start_y)
+    time.sleep(plan["hover_pause"])
+    _pyautogui_move_human(ox + sx + random.uniform(-2.0, 2.0), oy + sy + random.uniform(-2.0, 2.0), speed="normal")
+    time.sleep(plan["settle_pause"])
+    for _ in range(random.randint(2, 4)):
+        mv(sx + random.uniform(-1.5, 1.5), sy + random.uniform(-1.5, 1.5))
+        time.sleep(random.uniform(0.04, 0.12))
+    mv(sx + random.uniform(-0.8, 0.8), sy + random.uniform(-0.8, 0.8))
+    time.sleep(random.uniform(0.05, 0.12))
+    pyautogui.mouseDown(button="left")
+    time.sleep(plan["hold"])
+    if plan["initial_back"] > 0:
+        for i in range(1, 4):
+            mv(sx - plan["initial_back"] * i / 3.0, sy + random.uniform(-1.0, 1.0))
+            time.sleep(random.uniform(0.012, 0.03))
+        time.sleep(random.uniform(0.02, 0.07))
+
+    overshoot = plan["overshoot"]
+    end_x = ex + overshoot
+    end_y = ey + random.uniform(-2.5, 2.5)
+    direction = plan["direction"]
+    wave_amp = plan["wave_amp"]
+    wave_cycles = plan["wave_cycles"]
+    wave_phase = plan["wave_phase"]
+    drift_y = plan["drift_y"]
+    ease_pow = plan["ease_pow"]
+    t_start = time.time()
+    last_x, last_y = sx, sy
+    while True:
+        elapsed = time.time() - t_start
+        prog = min(1.0, elapsed / plan["duration"])
+        base_ease = prog * prog * prog * (prog * (prog * 6 - 15) + 10)
+        eased = base_ease ** ease_pow if base_ease > 0 else 0.0
+        x = sx + (end_x - sx) * eased + random.uniform(-plan["x_jitter"], plan["x_jitter"])
+        wave_env = math.sin(prog * math.pi)
+        wave = (
+            math.sin(prog * math.pi * 2.0 * wave_cycles + wave_phase)
+            * wave_amp
+            * (0.35 + 0.65 * wave_env)
+        )
+        y = (
+            sy
+            + (end_y - sy) * eased
+            + direction * wave
+            + drift_y * prog
+            + random.uniform(-plan["y_jitter"], plan["y_jitter"])
+        )
+        y = max(sb["y"] - 20.0, min(sb["y"] + sb["height"] + 20.0, y))
+        mv(x, y)
+        last_x, last_y = x, y
+        if prog >= 1.0:
+            break
+        if (
+            not plan["mid_pause_done"]
+            and 0.22 <= prog <= 0.82
+            and random.random() < plan["mid_pause_prob"]
+        ):
+            plan["mid_pause_done"] = True
+            time.sleep(random.uniform(0.04, 0.12))
+        else:
+            time.sleep(random.uniform(plan["event_delay_lo"], plan["event_delay_hi"]))
+    time.sleep(plan["release_pause"])
+    steps_push = plan["push_steps"]
+    settle_x = ex + random.uniform(0.0, 1.5)
+    for i in range(1, steps_push + 1):
+        q = i / steps_push
+        mv(
+            last_x + (settle_x - last_x) * q,
+            last_y + direction * random.uniform(0.6, 2.4) * (1 if i % 2 else -1) * (1 - q * 0.6),
+        )
+        time.sleep(random.uniform(0.010, 0.028))
+    time.sleep(random.uniform(0.08, 0.20))
+    pyautogui.mouseUp(button="left")
+    time.sleep(random.uniform(0.10, 0.25))
+    return True
 
 
 def drag_datadome(page, attempts=DATADOME_MAX_ATTEMPTS):
@@ -4349,7 +4620,20 @@ def drag_datadome(page, attempts=DATADOME_MAX_ATTEMPTS):
                 f"[datadome] human-like drag attempt {attempt}/{attempts}: "
                 "button-er center/ashe-pashe cursor -> hold -> right drag (up-down wave) -> release..."
             )
-            _human_slide_drag(page, sb, tb, attempt=attempt)
+            used_os_mouse = False
+            if not browser_is_headless():
+                try:
+                    used_os_mouse = _pyautogui_slide_drag(page, sb, tb, attempt=attempt)
+                except Exception as e:
+                    log(f"[datadome] OS-mouse drag error (attempt {attempt}): {e}")
+                    try:
+                        import pyautogui as _pg
+
+                        _pg.mouseUp(button="left")
+                    except Exception:
+                        pass
+            if not used_os_mouse:
+                _human_slide_drag(page, sb, tb, attempt=attempt)
         except Exception as e:
             log(f"[datadome] slider drag error (attempt {attempt}): {e}")
             try:
@@ -4485,10 +4769,12 @@ def _click_signup_from_github_home(page, timeout=90):
                 u = ""
             try:
                 if detect_restricted(page):
+                    cool = random.uniform(14.0, 24.0) if attempt <= 2 else random.uniform(28.0, 45.0)
                     log(
                         "[github] Sign up click-er por temporary restricted esheche; "
-                        "home page theke abar chesta korbo..."
+                        f"{cool:.0f}s cooldown diye home page theke abar chesta korbo..."
                     )
+                    time.sleep(cool)
                     break
             except Exception:
                 pass
@@ -8435,6 +8721,14 @@ def run_signup(gh_page, tm_page, email, password):
 # ---------------------------------------------------------------------------
 def ask_loop_count():
     """User-er kach theke loop count ney (0 = endless)."""
+    env_lc = os.environ.get("GT_LOOP_COUNT", "").strip()
+    if env_lc != "":
+        try:
+            count = max(0, int(env_lc))
+            log(f"[loop] GT_LOOP_COUNT={count} (environment variable theke)")
+            return count
+        except ValueError:
+            log(f"[loop] GT_LOOP_COUNT invalid ({env_lc!r}); interactive prompt cholbe.")
     while True:
         try:
             raw = input(
@@ -8461,6 +8755,12 @@ def rest_between_cycles(minutes=None):
     """Cycle shesh e nirdisto minute (default 40) rest ney, tarpor abar loop."""
     if minutes is None:
         minutes = CYCLE_REST_MINUTES
+    env_rest = os.environ.get("GT_REST_MINUTES", "").strip()
+    if env_rest != "":
+        try:
+            minutes = float(env_rest)
+        except ValueError:
+            pass
     total = max(0.0, float(minutes) * 60.0)
     log(f"[rest] {minutes} minute ({int(total)}s) rest shuru hocche; tarpor abar loop colbe...")
     t0 = time.time()
@@ -8823,30 +9123,55 @@ def _focus_opera_windows():
         return False
 
 
-def _pyautogui_screen_offset(page, cv2, np):
+def _eval_js_any(page, js):
+    """Evaluate JS on RawCDP (page.eval) or Playwright (page.evaluate)."""
+    fn = getattr(page, "eval", None)
+    if callable(fn):
+        return fn(js)
+    fn = getattr(page, "evaluate", None)
+    if callable(fn):
+        return fn(js)
+    raise RuntimeError("page has no eval/evaluate")
+
+
+def _pyautogui_screen_offset(page, cv2=None, np=None):
     """CDP viewport (x,y) -> screen pixel (x,y) offset. JS window geometry
     (screenX/screenY/outer-inner) theke exact offset; template match fallback."""
+    if browser_is_headless():
+        return None
     try:
-        info = page.eval(
+        info = _eval_js_any(
+            page,
             "({sx:screenX, sy:screenY, ow:outerWidth, oh:outerHeight,"
             " iw:innerWidth, ih:innerHeight, dpr:devicePixelRatio,"
-            " ax:screen.availLeft, ay:screen.availTop})"
+            " ax:screen.availLeft, ay:screen.availTop})",
         )
         if info and info.get("dpr") == 1 and info.get("ow", 0) >= info.get("iw", 0):
             ox = int(info.get("sx", 0) + (info.get("ow", 0) - info.get("iw", 0)))
             oy = int(info.get("sy", 0) + (info.get("oh", 0) - info.get("ih", 0)))
             log(f"[captcha] JS geometry offset: {ox},{oy}")
             return ox, oy
-    except Exception:
-        pass
-    import pyautogui
+        log(f"[captcha] JS geometry unusual: {info}")
+    except Exception as e:
+        log(f"[captcha] JS geometry offset fail: {e}")
+    try:
+        import cv2 as _cv2
+        import numpy as _np
+        import pyautogui
 
-    shot = pyautogui.screenshot()
-    scr = cv2.cvtColor(np.array(shot), cv2.COLOR_RGB2BGR)
-    res = page.send("Page.captureScreenshot", {"format": "png"})
-    page_img = cv2.imdecode(
-        np.frombuffer(base64.b64decode(res["data"]), np.uint8), cv2.IMREAD_COLOR
-    )
+        cv2 = cv2 or _cv2
+        np = np or _np
+        shot = pyautogui.screenshot()
+        scr = cv2.cvtColor(np.array(shot), cv2.COLOR_RGB2BGR)
+        if hasattr(page, "send"):
+            res = page.send("Page.captureScreenshot", {"format": "png"})
+            png = base64.b64decode(res["data"])
+        else:
+            png = page.screenshot()
+        page_img = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_COLOR)
+    except Exception as e:
+        log(f"[captcha] screen-offset template fallback fail: {e}")
+        return None
     if page_img is None or scr is None:
         return None
     ph, pw = page_img.shape[:2]
@@ -14263,6 +14588,26 @@ def run_github_signup_with_proton_phase(port, proton_email, password):
     with sync_playwright() as p:
         browser = p.chromium.connect_over_cdp(f"http://127.0.0.1:{port}", timeout=60000)
         context = browser.contexts[0] if browser.contexts else browser.new_context()
+        if os.environ.get("GT_CLEAR_GITHUB_COOKIES", "1") != "0":
+            try:
+                _all = context.cookies()
+                _keep = [
+                    c
+                    for c in _all
+                    if "github.com" not in (c.get("domain") or "").lower()
+                    and "githubusercontent.com" not in (c.get("domain") or "").lower()
+                    and "captcha-delivery.com" not in (c.get("domain") or "").lower()
+                ]
+                if len(_keep) != len(_all):
+                    context.clear_cookies()
+                    if _keep:
+                        context.add_cookies(_keep)
+                    log(
+                        f"[github] GitHub/DataDome cookies clear kora holo "
+                        f"({len(_all) - len(_keep)} removed, Proton session rakha holo)..."
+                    )
+            except Exception as e:
+                log(f"[github] GitHub cookie clear warning: {e}")
         gh_page = next(
             (pg for pg in context.pages if "github.com/signup" in (pg.url or "")),
             None,
