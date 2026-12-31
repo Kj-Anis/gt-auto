@@ -2474,6 +2474,14 @@ def _linux_browser_args(profile_dir, extra=None):
         args += ["--headless=new", f"--window-size={GT_WINDOW_SIZE}", "--hide-scrollbars"]
     else:
         args += ["--window-position=0,0", f"--window-size={GT_WINDOW_SIZE}"]
+    extra_env = os.environ.get("GT_BROWSER_EXTRA_FLAGS", "").strip()
+    if extra_env:
+        try:
+            import shlex
+
+            args += shlex.split(extra_env)
+        except Exception:
+            args += extra_env.split()
     if extra:
         args += list(extra)
     args.append("about:blank")
@@ -12734,6 +12742,14 @@ def solve_proton_captcha_raw(page, max_attempts=4):
                 pass
         if passed:
             log(f"[captcha] CAPTCHA verification passed (attempt {attempt}) in {time.time()-t_attempt:.1f}s")
+            try:
+                for _m in ("cv2", "numpy"):
+                    sys.modules.pop(_m, None)
+                import gc as _gc
+
+                _gc.collect()
+            except Exception:
+                pass
             return True
         # Failure diagnostics: canvas-er upor piece (red) + target (green) mark
         # kore save kori, jate coordinate/detection bhul dhora jay.
@@ -14829,6 +14845,20 @@ def run_one_cycle(opera_exe, profile_dir, launch_fresh_after=True):
         except Exception:
             pass
         proton_cdp = None
+        try:
+            _closed_tabs = 0
+            for _t in (_cdp_http_json(port, "/json/list") or []):
+                _u = (_t.get("url") or "").lower()
+                if _t.get("type") == "page" and ("temp-mail.org" in _u or "mail.thc.org" in _u):
+                    try:
+                        _cdp_http_json(port, f"/json/close/{_t['id']}")
+                        _closed_tabs += 1
+                    except Exception:
+                        pass
+            if _closed_tabs:
+                log(f"[mem] {_closed_tabs} ta temp-mail/thc tab bondho kora holo (memory bachate).")
+        except Exception as _e:
+            log(f"[mem] extra tab close warning: {_e}")
         log(
             f"[proton] Proton signup + login COMPLETE -> "
             f"username={proton_info['username']} | email={proton_info['email']} | "
