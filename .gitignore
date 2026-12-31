@@ -1,0 +1,22 @@
+# Local secrets (never commit)
+config_local.py
+
+# Runtime / account data (contains passwords, tokens, emails)
+account_state.json
+codespace_tokens.txt
+emails.txt
+gmail_alias_method.txt
+gmail_counter.txt
+gmail_dotplus_counter.txt
+gmail_dottag_counter.txt
+gmail_dot_counter.txt
+gmail_googlemail_counter.txt
+
+# Debug dumps/screenshots
+debug/
+*.log
+
+# Python caches
+__pycache__/
+*.pyc
+flow/__pycache__/
