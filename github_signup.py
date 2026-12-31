@@ -5248,23 +5248,19 @@ def _human_number():
 
 
 def generate_username():
-    """Proton Mail-er jonno human-like email username (first.last,
-    first.last<year>, firstlast<num>, first_last, first-last, first+initial+num).
-    Random 'adjective+noun+6 digit' (heroicstarfish316860) er bodole normal
-    manush je format-e email username dey sei dhoroner."""
+    """Proton Mail-er jonno human-like email username — DOT chara:
+    firstlast<num> (e.g. peterward1985), firstlast, first_last, first-last,
+    first+initial+num. Random 'adjective+noun+6 digit' er bodole normal
+    manush je format-e email username dey sei dhoroner, kintu dot chara."""
     first, last = _human_name_pair()
     style = random.choices(
-        ["dot", "dot_num", "concat_num", "underscore", "dash", "initial"],
-        weights=[10, 36, 24, 12, 8, 10],
+        ["concat_num", "concat", "underscore", "dash", "initial_num"],
+        weights=[46, 14, 10, 8, 22],
     )[0]
-    if style == "dot":
-        cand = f"{first}.{last}"
-    elif style == "dot_num":
-        num = _human_number()
-        sep = "." if (len(num) <= 2 and random.random() < 0.35) else ""
-        cand = f"{first}.{last}{sep}{num}"
-    elif style == "concat_num":
+    if style == "concat_num":
         cand = f"{first}{last}{_human_number()}"
+    elif style == "concat":
+        cand = f"{first}{last}"
     elif style == "underscore":
         suf = _human_number() if random.random() < 0.45 else ""
         cand = f"{first}_{last}{suf}"
@@ -5272,9 +5268,10 @@ def generate_username():
         cand = f"{first}-{last}"
     else:
         cand = f"{first}{last[0]}{random.randint(10, 99)}"
-    cand = re.sub(r"[^a-z0-9._-]", "", cand.lower())
+    cand = re.sub(r"[^a-z0-9_-]", "", cand.lower())
+    cand = cand.replace(".", "")
     if len(cand) > 30:
-        cand = cand[:30].rstrip("._-")
+        cand = cand[:30].rstrip("_-")
     return cand
 
 

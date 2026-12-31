@@ -35,9 +35,9 @@ unique plus-alias (`<gmail-base>+<tag>@gmail.com`; <tag> = alphabet+number mixed
   rakhe; select na hoye gele paid plan-e proceed na kore error dey.) Tarpor
   `Start using Proton Mail now` click kora hoy.
 - Username field ta Proton-er challenge iframe-er (`Name=email`) bhitore thake;
-  sekhane `generate_username()` diye **human-like email username** (common
-  first/last name theke: `rubel.hasan`, `suman.chakraborty82`,
-  `mohit.nair1987`, `taslima_jahan` ityadi — random word+6 digit na) type kore
+  sekhane `generate_username()` diye **human-like email username** (**dot chara** ?
+  jemon `peterward1985`; common first/last name theke: `rubelhasan`, `sumanchakraborty82`,
+  `mohitnair1987`, `taslima_jahan` ityadi — random word+6 digit na) type kore
   check kora hoy je `icon-size-4 color-success` class visible hoyeche kina. Na
   hole notun username diye abar try kora hoy (up to 8 attempt)।
 - Unique hole `#password` field-e `<PROTON_PASSWORD>` (`PROTON_PASSWORD`) ebong
