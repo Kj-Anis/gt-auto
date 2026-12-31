@@ -1414,8 +1414,9 @@ def goto_dashboard_like_human(page):
     return True
 
 
-def _browse_scroll_page(page, seconds, label=""):
-    """Ekta page-e manus-er moto slow scroll/read kore nirdisto somoy katiye dey."""
+def _browse_scroll_page(page, seconds, label="", session_username=None):
+    """Ekta page-e manus-er moto slow scroll/read kore nirdisto somoy katiye dey.
+    session_username dile protiti step-e GitHub session logged-in ache kina check kore."""
     seconds = max(0.0, float(seconds))
     if seconds <= 0:
         return
@@ -1431,6 +1432,8 @@ def _browse_scroll_page(page, seconds, label=""):
         if rest <= 0:
             break
         time.sleep(min(random.uniform(1.2, 4.0), rest))
+        if session_username:
+            ensure_github_session(page, session_username, f"browse scroll ({label or 'page'})")
         if time.time() >= t_end:
             break
         try:
@@ -1563,7 +1566,7 @@ def human_browse_session(page, username=None):
     if landing_dur > 2.0:
         log(f"[browse] login-er por prothome landing page dekhe nicchi (~{landing_dur:.0f}s)...")
         try:
-            _browse_scroll_page(page, landing_dur, "landing page scroll korchi")
+            _browse_scroll_page(page, landing_dur, "landing page scroll korchi", session_username=username)
         except Exception:
             time.sleep(landing_dur)
     actions_done = 0
@@ -1579,6 +1582,8 @@ def human_browse_session(page, username=None):
     last = None
     first = True
     while time.time() < t_end:
+        if username:
+            ensure_github_session(page, username, "browse session")
         remaining = t_end - time.time()
         if remaining < 5:
             time.sleep(remaining)
@@ -1601,7 +1606,7 @@ def human_browse_session(page, username=None):
                         pass
                     first = False
                 dur = min(t_end - time.time(), random.uniform(35, 110))
-                _browse_scroll_page(page, dur, "dashboard feed scroll korchi")
+                _browse_scroll_page(page, dur, "dashboard feed scroll korchi", session_username=username)
             elif act == "explore":
                 _browse_goto(
                     page,
@@ -1611,7 +1616,7 @@ def human_browse_session(page, username=None):
                     expect_substr="/explore",
                 )
                 dur = min(t_end - time.time(), random.uniform(20, 65))
-                _browse_scroll_page(page, dur, "Explore page dekhe nicchi")
+                _browse_scroll_page(page, dur, "Explore page dekhe nicchi", session_username=username)
             elif act == "notifications":
                 _browse_goto(
                     page,
@@ -1624,11 +1629,11 @@ def human_browse_session(page, username=None):
                     expect_substr="/notifications",
                 )
                 dur = min(t_end - time.time(), random.uniform(12, 40))
-                _browse_scroll_page(page, dur, "Notifications dekhe nicchi")
+                _browse_scroll_page(page, dur, "Notifications dekhe nicchi", session_username=username)
             elif act == "profile" and username:
                 _browse_profile_via_avatar(page, username)
                 dur = min(t_end - time.time(), random.uniform(18, 50))
-                _browse_scroll_page(page, dur, "nijer profile dekhe nicchi")
+                _browse_scroll_page(page, dur, "nijer profile dekhe nicchi", session_username=username)
             elif act == "repositories" and username:
                 url = f"https://github.com/{username}?tab=repositories"
                 if f"/{username}" not in (page.url or ""):
@@ -1641,7 +1646,7 @@ def human_browse_session(page, username=None):
                     expect_substr="tab=repositories",
                 )
                 dur = min(t_end - time.time(), random.uniform(15, 40))
-                _browse_scroll_page(page, dur, "repositories list dekhe nicchi")
+                _browse_scroll_page(page, dur, "repositories list dekhe nicchi", session_username=username)
             elif act == "settings":
                 _goto_settings_via_ui(
                     page,
@@ -1654,13 +1659,15 @@ def human_browse_session(page, username=None):
                     log_label="Settings appearance page",
                 )
                 dur = min(t_end - time.time(), random.uniform(12, 30))
-                _browse_scroll_page(page, dur, "settings page dekhe nicchi")
+                _browse_scroll_page(page, dur, "settings page dekhe nicchi", session_username=username)
             else:
                 dur = min(t_end - time.time(), random.uniform(20, 60))
                 log(f"[browse] ektu idle/away (~{dur:.0f}s)...")
                 t_i = time.time() + dur
                 while time.time() < t_i:
                     time.sleep(min(random.uniform(2.0, 4.5), max(0.0, t_i - time.time())))
+                    if username:
+                        ensure_github_session(page, username, "browse idle")
                     if random.random() < 0.4:
                         try:
                             page.mouse.move(
@@ -1671,8 +1678,12 @@ def human_browse_session(page, username=None):
                         except Exception:
                             pass
         except Exception as e:
+            if isinstance(e, RuntimeError) and "GitHub session lost" in str(e):
+                raise
             log(f"[browse] activity '{act}' warning: {e}")
             time.sleep(random.uniform(1.0, 2.5))
+        if username:
+            ensure_github_session(page, username, f"browse activity '{act}'")
         actions_done += 1
         time.sleep(random.uniform(0.8, 2.0))
     log("[browse] login-er por er natural browsing shesh: OK")
@@ -6625,6 +6636,50 @@ def get_logged_in_user(page):
     return ""
 
 
+def _github_session_lost_reason(page, username=""):
+    """GitHub session logged-out hoye login page-e redirect korle reason return kore."""
+    try:
+        url = (page.url or "").strip()
+    except Exception:
+        url = ""
+    low = url.lower()
+    if "github.com/login" in low or ("/login" in low and "return_to=" in low):
+        return f"login page URL: {url[:140]}"
+    try:
+        cur = get_logged_in_user(page) or ""
+    except Exception:
+        cur = ""
+    if username and cur and cur.lower() != str(username).lower():
+        return f"logged-in user mismatch: {cur!r} != {username!r}"
+    if not cur:
+        try:
+            title = (safe_title(page) or "").lower()
+        except Exception:
+            title = ""
+        try:
+            body = (safe_body_text(page, 1200) or "").lower()
+        except Exception:
+            body = ""
+        if (
+            "sign in to github" in title
+            or "sign in to github" in body
+            or "username or email address" in body
+        ):
+            return f"GitHub login form visible (url={url[:120]!r}, title={title[:60]!r})"
+    return ""
+
+
+def ensure_github_session(page, username, context=""):
+    """Session lost hole RuntimeError raise kori ? tahole GITHUB_SETUP handler
+    account_partial=true kore baki sob skip + cleanup kore."""
+    reason = _github_session_lost_reason(page, username)
+    if reason:
+        raise RuntimeError(
+            f"GitHub session lost ({context}): {reason} ? baki sob step skip kora hobe."
+        )
+    return True
+
+
 def is_logged_in_as(page, username=None):
     current = get_logged_in_user(page)
     if not current:
@@ -8572,8 +8627,17 @@ def run_account_setup(page, context, username, email, password, display_name=Non
     log(f"[verify] logged in user: OK -> {current}")
     save_state(email, username=username, password=password, logged_in=True)
 
+    # Login-er por 5-15 second kono click/navigation na ? chupchap idle
+    idle_after_login = random.uniform(5.0, 15.0)
+    log(
+        f"[human] login-er por {idle_after_login:.1f}s kono kichu na kore idle bose thakchi..."
+    )
+    time.sleep(idle_after_login)
+    ensure_github_session(page, username, "login-er por idle")
+
     # Login-er por sathe sathe kaj na kore GitHub-e natural browse
     human_browse_session(page, username)
+    ensure_github_session(page, username, "natural browse shesh")
 
     # 2) Profile setup vs Repository + file setup -- order randomly select hoy
     if SETUP_ORDER in ("profile_first", "repo_first"):
@@ -8595,6 +8659,7 @@ def run_account_setup(page, context, username, email, password, display_name=Non
         _do_profile_setup(page, email, username, password, display_name, bio)
         repo_url, blob_url = _do_repo_and_file_setup(page, username, email, password)
     save_state(email, password=password, setup_order_used=order)
+    ensure_github_session(page, username, "profile/repo setup shesh")
 
     # 5) Jupyter Notebook codespace: use template -> wait until started -> stop it.
     #    BEST-EFFORT: quota ses / codespace open na hole ei part skip kore
@@ -8604,6 +8669,7 @@ def run_account_setup(page, context, username, email, password, display_name=Non
         *THINK_LONG_PAUSE_RANGE,
         reason="Jupyter Notebook codespace run korar age ektu chinta korchi",
     )
+    ensure_github_session(page, username, "codespace shuru korar age")
     log(f"[codespace] {email}: Jupyter Notebook template use -> run -> stop cycle shuru...")
     cs_page = None
     cs_full = None
@@ -8664,6 +8730,7 @@ def run_account_setup(page, context, username, email, password, display_name=Non
         reason="token bananor age ektu rest nicchi",
         hover_selectors=('a[href*="/codespaces"]',),
     )
+    ensure_github_session(page, username, "token shuru korar age")
     log(
         f"[token] {email}: classic token generate korchi "
         f"(scope={TOKEN_SCOPE}, expiration={TOKEN_EXPIRATION_LABEL})..."
