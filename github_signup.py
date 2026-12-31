@@ -10314,6 +10314,57 @@ def _raw_create_forwarding_alias(port):
                 pass
 
 
+def _raw_rotate_temp_mail_and_create_alias(port, old_temp_email=""):
+    """Verify mail na ele: current temp-mail Delete kore notun address niye,
+    sei notun destination diye mail.thc.org-e notun forwarding alias (notun
+    handle/email) toiri kore return kore."""
+    old_low = (old_temp_email or "").strip().lower()
+    tm = _raw_temp_mail_connect(port)
+    new_temp = ""
+    try:
+        _raw_activate_page(port, "temp-mail")
+        time.sleep(0.4)
+        _raw_temp_mail_go_inbox(tm, timeout=35)
+        cur = ""
+        try:
+            cur = _raw_temp_mail_address(tm, timeout=30)
+        except Exception:
+            cur = old_temp_email or ""
+        if old_low and cur and cur.lower() != old_low:
+            new_temp = cur
+            log(f"[rotate] temp-mail already notun address-e ache: {new_temp} (old: {old_temp_email})")
+        else:
+            log(f"[rotate] temp-mail current address Delete kore notun address nichchi (old: {cur or old_temp_email})...")
+            for attempt in range(1, 4):
+                try:
+                    new_temp = _raw_temp_mail_new_address(tm, cur, timeout=60)
+                except Exception as e:
+                    log(f"[rotate] temp-mail delete/new address attempt {attempt} warning: {e}")
+                    new_temp = cur
+                if new_temp and new_temp.lower() != (cur or "").lower():
+                    break
+                log(f"[rotate] notun temp-mail address asheni (attempt {attempt}); abar chesta...")
+                time.sleep(2.0)
+        if not new_temp or (cur and new_temp.lower() == cur.lower()):
+            raise RuntimeError(
+                f"Temp-mail delete kore notun address ana jayni (cur={cur!r}, new={new_temp!r})."
+            )
+        log(f"[rotate] notun temp-mail address ready: {new_temp} (old: {old_temp_email or cur})")
+    finally:
+        try:
+            tm.close()
+        except Exception:
+            pass
+    info = _raw_create_forwarding_alias(port)
+    if not info or not info.get("email"):
+        raise RuntimeError("Notun forwarding alias toiri kora jayni.")
+    log(
+        f"[rotate] notun forwarding alias ready: {info.get('email')} -> "
+        f"{info.get('temp_email')} (new temp-mail: {new_temp})"
+    )
+    return info
+
+
 def _raw_temp_mail_verify_link(
     tm,
     alias_email="",
@@ -11508,7 +11559,9 @@ def finish_proton_recovery_raw(page, port, password, proton_email=""):
                 f"page tail: {_page_tail()!r}"
             )
             return False
-        # 3) Click Verify with email (CDP click -> prompt ekhono khula thakle DOM fallback)
+        # 3) Click Verify with email; Proton request complete howa (prompt close)
+        # porjonto wait kori. "Verify with email Loading" state-e atke thakle
+        # (Proton API hang) fail dhore porer attempt-e reload kore retry kori.
         log(f"[proton] 'Verify with email' button click korchi{label_suffix}...")
         r = None
         try:
@@ -11525,23 +11578,190 @@ def finish_proton_recovery_raw(page, port, password, proton_email=""):
                 page.click(r["x"], r["y"], human=False)
             except Exception as e:
                 log(f"[proton] Verify with email CDP click warning: {e}")
-            time.sleep(1.0)
-        still = _btn_state(vwe_js)
-        if still and not still.get("disabled"):
-            log(
-                "[proton] 'Verify with email' CDP click-er por prompt ekhono khula; "
-                "DOM click fallback..."
-            )
+
+        def _vwe_state():
             try:
-                page.eval(
-                    "(()=>{const e=(" + vwe_js + "); if(e&&!e.disabled){e.click(); return true;} return false;})()"
+                return page.eval(
+                    "(()=>{const bs=[...document.querySelectorAll('button')].filter(b=>{"
+                    " const r=b.getBoundingClientRect(); return r.width>0&&r.height>0;});"
+                    " const b=bs.find(x=>/^verify with email/i.test((x.innerText||'').trim()));"
+                    " if(!b) return {present:false,disabled:false,loading:false,txt:''};"
+                    " const t=(b.innerText||'').trim();"
+                    " return {present:true,disabled:!!b.disabled,loading:/loading/i.test(t),"
+                    " txt:t.slice(0,80)};})()"
+                ) or {"present": False}
+            except Exception:
+                return {"present": False}
+
+        click_t0 = time.time()
+        dom_retry_done = False
+        while time.time() - click_t0 < 22.0:
+            st = _vwe_state()
+            if not st.get("present"):
+                _auth_if_pw_modal("Verify with email-er por")
+                log(f"[proton] Verify with email request pathano holo{label_suffix}.")
+                return True
+            if _pw_visible():
+                _auth_if_pw_modal("Verify with email-er por")
+                click_t0 = time.time()
+                continue
+            if st.get("loading") or st.get("disabled"):
+                time.sleep(0.6)
+                continue
+            # Button ekhono active mane click lageni -> DOM click fallback ekbar
+            if not dom_retry_done:
+                log(
+                    "[proton] 'Verify with email' CDP click-er por button ekhono active; "
+                    "DOM click fallback..."
+                )
+                try:
+                    page.eval(
+                        "(()=>{const e=(" + vwe_js + "); if(e&&!e.disabled){e.click(); return true;} return false;})()"
+                    )
+                except Exception as e:
+                    log(f"[proton] Verify with email DOM click warning: {e}")
+                dom_retry_done = True
+                click_t0 = time.time()
+            time.sleep(0.5)
+        st = _vwe_state()
+        log(
+            f"[proton] 'Verify with email' request 22s-er moddhe complete hoyni{label_suffix} "
+            f"(state={st}); page reload kore abar chesta kora hobe."
+        )
+        return False
+
+    def _save_and_verify_new_recovery_email(new_email, label="recovery email update"):
+        """Unverified row theke Edit click -> #recovery-email-input-e new_email
+        fill -> Save and verify click (password re-auth modal handle) -> saved
+        state verify. Temp-mail rotate korar por notun alias set korar jonno."""
+        try:
+            _raw_activate_page(port, "account.proton.me")
+            page.send("Page.bringToFront", {})
+        except Exception:
+            pass
+        time.sleep(0.6)
+        edit_js = (
+            "[...document.querySelectorAll('button,[role=\"button\"]')].filter(b=>b.offsetWidth>0)"
+            ".find(b=>/^edit$/i.test((b.innerText||'').trim()))"
+        )
+        save_js = (
+            "[...document.querySelectorAll('button')].filter(b=>b.offsetWidth>0)"
+            ".find(b=>/^save and verify$/i.test((b.innerText||'').trim()))"
+        )
+        inp_state = None
+        try:
+            inp_state = page.eval(
+                "(()=>{const e=document.querySelector('#recovery-email-input'); if(!e) return null;"
+                " const r=e.getBoundingClientRect(); if(r.width<=0||r.height<=0) return null;"
+                " return {val:(e.value||'').trim(), ro:!!e.readOnly};})()"
+            )
+        except Exception:
+            inp_state = None
+        if not inp_state:
+            log(f"[rotate] recovery email input pawa jayni ({label}); page tail: {_page_tail()!r}")
+            return False
+        if inp_state.get("ro"):
+            log(f"[rotate] recovery email row theke 'Edit' click korchi ({label})...")
+            try:
+                _raw_click_element(
+                    page,
+                    edit_js,
+                    "Edit",
+                    wait=1.0,
+                    verify_js=(
+                        "(()=>{const e=document.querySelector('#recovery-email-input');"
+                        " if(!e) return false; const r=e.getBoundingClientRect();"
+                        " return r.width>0&&r.height>0&&!e.readOnly;})()"
+                    ),
+                    verify_timeout=5.0,
+                    attempts=3,
+                    allow_dom=True,
                 )
             except Exception as e:
-                log(f"[proton] Verify with email DOM click warning: {e}")
-            time.sleep(1.0)
-        _auth_if_pw_modal("Verify with email-er por")
-        log(f"[proton] Verify with email request pathano holo{label_suffix}.")
-        return True
+                log(f"[rotate] Edit click verify hoyni: {e}")
+                return False
+            time.sleep(0.6)
+        if not _fill_recovery_email(new_email):
+            log(f"[rotate] notun recovery email field-e boshano jayni: {new_email}")
+            return False
+        log(f"[verify] recovery email field (update): OK -> {new_email}")
+        save_effect_js = (
+            "(()=>{const e=document.querySelector('#recovery-email-input');"
+            " const pw=document.querySelector('#password');"
+            " const pwv=!!(pw && (()=>{const r=pw.getBoundingClientRect();"
+            " return r.width>0&&r.height>0;})());"
+            " const vwe=[...document.querySelectorAll('button')].some(b=>b.offsetWidth>0"
+            " && /^verify with email$/i.test((b.innerText||'').trim()));"
+            " const vr=[...document.querySelectorAll('button')].some(b=>b.offsetWidth>0"
+            " && /^verify$/i.test((b.innerText||'').trim()));"
+            " return !!(pwv || vwe || vr || (e && e.readOnly));})()"
+        )
+        saved = False
+        for save_try in range(1, 3):
+            st = _btn_state(save_js)
+            if not (st and not st.get("disabled")):
+                if saved or save_try > 1:
+                    saved = True
+                break
+            try:
+                _raw_click_element(
+                    page,
+                    save_js,
+                    "Save and verify",
+                    wait=1.0,
+                    verify_js=save_effect_js,
+                    verify_timeout=5.0,
+                    attempts=2,
+                    allow_dom=True,
+                )
+                saved = True
+            except Exception as e:
+                log(f"[rotate] Save and verify click verify hoyni (try {save_try}): {e}")
+            time.sleep(0.8)
+            if _pw_visible():
+                _auth_if_pw_modal("recovery email update")
+                time.sleep(0.8)
+                continue
+            if saved:
+                break
+        if _pw_visible():
+            _auth_if_pw_modal("recovery email update (end)")
+        if not _btn_state(save_js):
+            saved = True
+        if not saved:
+            log("[rotate] Save and verify click kora jayni.")
+            return False
+        t0 = time.time()
+        ok_saved = False
+        while time.time() - t0 < 18:
+            time.sleep(0.6)
+            try:
+                st2 = page.eval(
+                    "(()=>{const e=document.querySelector('#recovery-email-input');"
+                    " const val=e?(e.value||'').trim():''; const ro=e?!!e.readOnly:false;"
+                    " const body=((document.body&&document.body.innerText)||'').toLowerCase();"
+                    " const pw=document.querySelector('#password');"
+                    " const pwv=!!(pw && (()=>{const r=pw.getBoundingClientRect();"
+                    " return r.width>0&&r.height>0;})());"
+                    " return {val,ro,pwv,hasNew:body.includes(" + json.dumps(new_email.lower()) + "),"
+                    "  verifyBtn:[...document.querySelectorAll('button')].some(b=>b.offsetWidth>0"
+                    "   && /^verify$/i.test((b.innerText||'').trim()))};})()"
+                ) or {}
+            except Exception:
+                st2 = {}
+            if st2.get("pwv"):
+                _auth_if_pw_modal("recovery email update save")
+                continue
+            if (st2.get("ro") and (st2.get("val") or "").lower() == new_email.lower()) or (
+                st2.get("hasNew") and st2.get("verifyBtn")
+            ):
+                ok_saved = True
+                break
+        if ok_saved:
+            log(f"[verify] recovery email updated & saved -> {new_email}")
+            return True
+        log(f"[rotate] recovery email update save confirm hoyni; page tail: {_page_tail()!r}")
+        return False
 
     # 5-7) Recovery email fill + Add and verify + password re-auth +
     # 'Verify with email' prompt. Alias method loop: plus -> dot -> dot_plus
@@ -12027,12 +12247,96 @@ def finish_proton_recovery_raw(page, port, password, proton_email=""):
                 )
         except Exception as e:
             log(f"[temp-mail] forward verify setup warning: {e}")
+    do_rotate = False
     for v_attempt in range(1, 4):
         # Temp-mail/Gmail tab-e kaj sesh hole Proton tab abar foreground-e ani
         # (raw CDP click/type events active tab-e kaj kore).
         _raw_activate_page(port, "account.proton.me")
         time.sleep(0.5)
-        if v_attempt == 1:
+        if do_rotate and alias_source == "forward":
+            do_rotate = False
+            log(
+                f"[rotate] verify mail asheni ? temp-mail delete kore notun address, "
+                f"notun forwarding alias niye Proton recovery email update korchi "
+                f"(attempt {v_attempt}/3)..."
+            )
+            try:
+                old_dest = (forward_source or {}).get("temp_email") or ""
+                new_fwd = _raw_rotate_temp_mail_and_create_alias(port, old_dest)
+                new_alias = (new_fwd.get("email") or "").strip()
+                new_temp = (new_fwd.get("temp_email") or "").strip()
+                if not new_alias:
+                    raise RuntimeError("notun alias email khali")
+                try:
+                    tm_forward.close()
+                except Exception:
+                    pass
+                tm_forward = _raw_temp_mail_connect(port)
+                _raw_temp_mail_go_inbox(tm_forward, timeout=35)
+                rows_now = _raw_temp_mail_rows(tm_forward)
+                tm_baseline_ids = {
+                    r.get("id")
+                    for r in rows_now
+                    if r.get("id")
+                    and not any(
+                        k in (r.get("txt") or "").lower()
+                        for k in (
+                            "verify your recovery email",
+                            "verify.proton.me",
+                            "proton",
+                        )
+                    )
+                }
+                temp_email = new_alias
+                forward_source = new_fwd
+                existing_mail_ready = False
+                tried_links.clear()
+                log(
+                    f"[rotate] notun alias Proton recovery email hisebe set korchi: "
+                    f"{temp_email} -> {new_temp}"
+                )
+                _raw_activate_page(port, "account.proton.me")
+                time.sleep(0.6)
+                if not _save_and_verify_new_recovery_email(
+                    temp_email, f"rotate attempt {v_attempt}"
+                ):
+                    log(
+                        "[rotate] Proton recovery email update save hoyni; abar "
+                        "rotate chesta korchi..."
+                    )
+                    do_rotate = True
+                    time.sleep(2.0)
+                    continue
+                trig_ok = _trigger_verify_with_email(
+                    temp_email, f" (rotate {v_attempt}/3)"
+                )
+                if not trig_ok:
+                    log(
+                        "[rotate] notun alias-e Verify with email request send hoyni; "
+                        "page reload kore abar chesta korbo..."
+                    )
+                    time.sleep(2.0)
+                    try:
+                        page.send("Page.navigate", {"url": recovery_status_url})
+                    except Exception:
+                        pass
+                    time.sleep(4.0)
+                    _trigger_verify_with_email(
+                        temp_email, f" (rotate {v_attempt}/3 retry)"
+                    )
+                log(
+                    f"[proton] notun alias-e verify mail pathano holo; "
+                    f"temp-mail ({new_temp})-e Proton link-er wait korchi..."
+                )
+            except Exception as rot_err:
+                log(
+                    f"[rotate] temp-mail delete/new alias/Proton update fail: "
+                    f"{type(rot_err).__name__}: {rot_err}"
+                )
+                do_rotate = True
+                time.sleep(2.0)
+                continue
+        elif v_attempt == 1:
             if existing_unverified:
                 if existing_mail_ready:
                     log(
@@ -12044,7 +12348,17 @@ def finish_proton_recovery_raw(page, port, password, proton_email=""):
                         "[proton] existing unverified recovery email ? Proton-e "
                         "'Verify with email' click kore verification mail trigger korchi..."
                     )
-                    _trigger_verify_with_email(temp_email, " (existing unverified)")
+                    if not _trigger_verify_with_email(
+                        temp_email, " (existing unverified)"
+                    ):
+                        log(
+                            "[proton] Verify with email request send hoyni; page reload kore "
+                            "porer attempt-e abar chesta korbo..."
+                        )
+                        time.sleep(2.0)
+                        if alias_source == "forward":
+                            do_rotate = True
+                        continue
             else:
                 if alias_source != "forward":
                     try:
@@ -12052,7 +12366,15 @@ def finish_proton_recovery_raw(page, port, password, proton_email=""):
                     except Exception as e:
                         log(f"[gmail] baseline warning: {e}")
                         baseline = set()
-                _trigger_verify_with_email(temp_email, " (add-er por)")
+                if not _trigger_verify_with_email(temp_email, " (add-er por)"):
+                    log(
+                        "[proton] Verify with email request send hoyni; page reload kore "
+                        "porer attempt-e abar chesta korbo..."
+                    )
+                    time.sleep(2.0)
+                    if alias_source == "forward":
+                        do_rotate = True
+                    continue
                 if alias_source == "forward":
                     log(
                         f"[proton] Verify with email click kora holo; temp-mail inbox-e forwarded "
@@ -12093,29 +12415,57 @@ def finish_proton_recovery_raw(page, port, password, proton_email=""):
                 time.sleep(4.0)
             except Exception:
                 pass
-            _trigger_verify_with_email(temp_email, f" (retry {v_attempt}/3)")
+            if not _trigger_verify_with_email(
+                temp_email, f" (retry {v_attempt}/3)"
+            ) and v_attempt < 3:
+                log(
+                    "[proton] retry Verify with email request send hoyni; abar reload "
+                    "kore chesta korbo..."
+                )
+                time.sleep(2.0)
+                if alias_source == "forward":
+                    do_rotate = True
+                continue
             log("[proton] retry verify email pathano holo; notun mail-er wait...")
 
         # 8) Forwarding alias hole temp-mail theke, nahole Gmail theke
-        #    'Verify email' link ber kori
-        if alias_source == "forward" and tm_forward is not None:
-            verify_href = _raw_temp_mail_verify_link(
-                tm_forward,
-                alias_email=temp_email,
-                expected_proton_email=proton_email,
-                baseline_ids=tm_baseline_ids,
-                timeout=180,
-                exclude=tried_links,
+        #    'Verify email' link ber kori. Timeout hole age RuntimeError diye
+        #    abort na kore porer attempt-e reload + resend chesta kori.
+        try:
+            if alias_source == "forward" and tm_forward is not None:
+                verify_href = _raw_temp_mail_verify_link(
+                    tm_forward,
+                    alias_email=temp_email,
+                    expected_proton_email=proton_email,
+                    baseline_ids=tm_baseline_ids,
+                    timeout=180,
+                    exclude=tried_links,
+                )
+            else:
+                verify_href = gmail_recovery_verify_link(
+                    port,
+                    baseline,
+                    timeout=180,
+                    alias=temp_email,
+                    expected_proton_email=proton_email,
+                    exclude=tried_links,
+                )
+        except RuntimeError as e:
+            log(
+                f"[proton] verification mail/link pawa jayni (attempt {v_attempt}/3): {e}"
             )
-        else:
-            verify_href = gmail_recovery_verify_link(
-                port,
-                baseline,
-                timeout=180,
-                alias=temp_email,
-                expected_proton_email=proton_email,
-                exclude=tried_links,
-            )
+            if v_attempt < 3:
+                if alias_source == "forward":
+                    log(
+                        "[rotate] temp-mail-e Proton verify link asheni ? temp-mail delete kore "
+                        "notun address + notun alias niye abar chesta korbo..."
+                    )
+                    do_rotate = True
+                else:
+                    log("[proton] page reload kore abar verify mail pathanor chesta korbo...")
+                time.sleep(2.0)
+                continue
+            raise
         try:
             verify_href = html.unescape(verify_href)
         except Exception:
