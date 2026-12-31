@@ -187,7 +187,7 @@ PROFILE_FIRST_PROB = 0.40
 
 MANUAL_CAPTCHA_TIMEOUT = 900      # seconds to wait for manual captcha solving
 DATADOME_MAX_ATTEMPTS = 4         # ek call-e DataDome drag koto-bar chesta korbe (manual chara auto)
-CYCLE_REST_MINUTES = 40           # protiti sompurno cycle-er por koto minute rest (tarpor abar loop)
+CYCLE_REST_RANGE = (20, 25)       # protiti sompurno cycle-er por random rest (minute, 20-25)
 PROTON_BLOCK_REST_MINUTES = 60    # Proton IP block hole ei cycle abort kore koto minute rest (endless loop continue)
 GMAIL_LOGIN_TIMEOUT = 300         # seconds to wait for Gmail inbox
 GMAIL_CODE_TIMEOUT = 300          # seconds to wait for the GitHub code email
@@ -8457,10 +8457,16 @@ def ask_loop_count():
         return count
 
 
+def pick_cycle_rest_minutes():
+    """Cycle shesh-er por random rest minute (config CYCLE_REST_RANGE, 20-25)."""
+    lo, hi = CYCLE_REST_RANGE
+    return round(random.uniform(float(lo), float(hi)), 1)
+
+
 def rest_between_cycles(minutes=None):
-    """Cycle shesh e nirdisto minute (default 40) rest ney, tarpor abar loop."""
+    """Cycle shesh e rest ney (default: random 20-25 minute), tarpor abar loop."""
     if minutes is None:
-        minutes = CYCLE_REST_MINUTES
+        minutes = pick_cycle_rest_minutes()
     total = max(0.0, float(minutes) * 60.0)
     log(f"[rest] {minutes} minute ({int(total)}s) rest shuru hocche; tarpor abar loop colbe...")
     t0 = time.time()
@@ -14515,7 +14521,8 @@ def _cycle_end_cleanup(opera_exe, profile_dir, success, cycle_aborted, launch_fr
             if cleared and not launch_fresh_after:
                 log(
                     "[cleanup] Opera browser data clear + browser bondho kora holo. "
-                    f"{CYCLE_REST_MINUTES} minute rest-er por next cycle-e Opera abar open kore kaj shuru hobe."
+                    f"random {CYCLE_REST_RANGE[0]}-{CYCLE_REST_RANGE[1]} minute rest-er por "
+                    "next cycle-e Opera abar open kore kaj shuru hobe."
                 )
             elif cleared:
                 try:
@@ -14541,7 +14548,7 @@ def run_one_cycle(opera_exe, profile_dir, launch_fresh_after=True):
     codespace -> token -> Opera fresh). Success hole 0, fail hole 1 return kore.
 
     launch_fresh_after=False hole cycle shesh e Opera data clear kore browser
-    bondho rakhe (loop-er 40 min rest-er jonno); porer cycle nijei abar open kore.
+    bondho rakhe (loop-er random 20-25 min rest-er jonno); porer cycle nijei abar open kore.
     """
     global LAST_CYCLE_ERROR
     LAST_CYCLE_ERROR = ""

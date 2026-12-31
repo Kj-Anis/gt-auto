@@ -155,7 +155,9 @@ def main(core):
             )
 
         rest_minutes = (
-            core.PROTON_BLOCK_REST_MINUTES if rc == 4 else core.CYCLE_REST_MINUTES
+            core.PROTON_BLOCK_REST_MINUTES
+            if rc == 4
+            else core.pick_cycle_rest_minutes()
         )
 
         if loop_count != 0 and run_no >= loop_count:

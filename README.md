@@ -354,7 +354,7 @@ Ei sompurno cycle koto bar loop korate chan? (0 = endless):
 ```
 
 - `1` = ekbar, `3` = tinbar, `0` = **endless** (jotokhon na Ctrl+C diye stop korchen).
-- Protiti sompurno (successful) cycle-er por **40 minute rest** (`CYCLE_REST_MINUTES = 40`) niye abar notun loop shuru korbe.
+- Protiti sompurno (successful) cycle-er por **random 20-25 minute rest** (`CYCLE_REST_RANGE = (20, 25)`, protiti cycle-e alada random value) niye abar notun loop shuru korbe. Proton IP-block hole rest age-er motoi 60 minute (`PROTON_BLOCK_REST_MINUTES`) থাকবে।
 - **Loop 1+ (একাধিক loop / endless) হলে:** প্রতিটি cycle-এর শেষে Opera-র data clear করে **browser সম্পূর্ণ bondho** করে দেওয়া হবে; ৪০ মিনিট rest শেষ হলে পরের cycle নিজেই **Opera আবার open করে** কাজ শুরু করবে।
 - শুধু একটা loop (`1`) হলে cycle শেষে আগের মতো fresh Opera window খোলা থাকে।
 - Kono cycle fail korle loop bondho hoye jabe ebong Opera debug-er jonno khola thakbe (data clear kora hobe na).
@@ -367,7 +367,7 @@ Ei sompurno cycle koto bar loop korate chan? (0 = endless):
 | Variable | Default | Kaj |
 |---|---|---|
 | `PASSWORD` | `config_local.py` / env | GitHub account password (public repo-e nei) |
-| `CYCLE_REST_MINUTES` | `40` | Protiti successful cycle-er por rest (minute); tarpor abar loop |
+| `CYCLE_REST_RANGE` | `(20, 25)` | Protiti successful/aborted cycle-er por random rest (minute); tarpor abar loop |
 | `COUNTRY` | `Bangladesh` | Country/Region field khali thakle manual fallback (IP auto country thakle change hoy na) |
 | `THC_CONSOLE_URL` | `https://mail.thc.org/console` | Forwarding alias console |
 | `TEMP_MAIL_URL` | `https://temp-mail.org/en/` | Temporary email inbox |
