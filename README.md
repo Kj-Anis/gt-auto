@@ -193,9 +193,12 @@ unique plus-alias (`<gmail-base>+<tag>@gmail.com`; <tag> = alphabet+number mixed
      browse → random order e profile / repo+file → codespace → classic token.
      Ei step-e kono somoshya hole baki sob skip kore browser data clear kora hoy
      (`rc=2`, `account_partial: true`) ebong loop rule onujayi continue kore.
-4. **Login** — `github.com/login`-e username + password diye login; age onno
-   account logged in thakle logout kore (Proton diye account create howar por
-   `run_account_setup()` er prothom step hisebe ekhoni chole).
+4. **Login** ? GitHub signup-er por normally automatic login page-e redirect hoy;
+   already login page-e thakle script setai reuse kore. Jodi redirect na hoy, tahole
+   signup-er moto GitHub **home page ? visible `Sign in` link click** kore login page
+   khule; UI path fail korle direct `https://github.com/login` fallback. Tarpor
+   username + password diye login kore; age onno account logged in thakle logout kore
+   (`run_account_setup()` er prothom step hisebe ekhoni chole).
 5. **Profile setup (random name + bio)** — login-er por sathe sathe kono
    settings/navigation na giye prothome **18–42 সেকেন্ড landing page scroll/look**
    করে, তারপর **৬–১৪ মিনিট random natural browsing** করে (`human_browse_session()`):

@@ -148,6 +148,7 @@ GMAIL_URL = "https://mail.google.com/mail/u/0/"
 GMAIL_VERIFY_BASE = _LOCAL_GMAIL_VERIFY_BASE or os.environ.get("GMAIL_VERIFY_BASE", "")
 GMAIL_COUNTER_FILE = None  # BASE_DIR define howar pore set hobe (niche Path)
 GITHUB_HOME_URL = "https://github.com/"
+GITHUB_LOGIN_URL = "https://github.com/login"
 GITHUB_SIGNUP_URL = "https://github.com/signup"
 PROTON_SIGNUP_URL = "https://account.proton.me/mail/signup"
 PROTON_PASSWORD = _LOCAL_PROTON_PASSWORD or os.environ.get("PROTON_PASSWORD", "")      # Proton signup password (user instruction)
@@ -6709,15 +6710,145 @@ def ensure_github_logged_out(page):
     return True
 
 
+def _github_login_form_ready(page):
+    """Login page-e #login_field visible ache kina."""
+    try:
+        if "github.com/login" not in (page.url or ""):
+            return False
+        loc = page.locator("#login_field")
+        if not loc.count():
+            return False
+        return bool(loc.first.is_visible())
+    except Exception:
+        return False
+
+
+def open_github_login_like_human(page, timeout=60):
+    """Signup-er por normally GitHub automatic login page-e redirect kore.
+    Already login page-e thakle setai reuse kori. Na thakle signup-er moto
+    GitHub home page theke visible 'Sign in' link click kore login page khuli;
+    shesh upay direct /login fallback."""
+    page.bring_to_front()
+    # 1) Normal case: already login page-e achi (signup redirect)
+    try:
+        if "github.com/login" in (page.url or ""):
+            try:
+                page.locator("#login_field").first.wait_for(state="visible", timeout=8000)
+                log(f"[login] already login page-e achi: {(page.url or '')[:100]}")
+                return True
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+    # 2) Home page -> visible 'Sign in' link click (signup-er moto)
+    t_start = time.time()
+    for attempt in range(1, 3):
+        if timeout - (time.time() - t_start) <= 3:
+            break
+        try:
+            log(
+                f"[login] GitHub home page open kore 'Sign in' click korbo "
+                f"(attempt {attempt})..."
+            )
+            page.goto(GITHUB_HOME_URL, wait_until="domcontentloaded", timeout=60000)
+        except Exception as e:
+            log(f"[login] home goto warning: {e}")
+            time.sleep(2.0)
+            continue
+        link = None
+        t0 = time.time()
+        while time.time() - t0 < 18:
+            link = _click_first_visible(
+                page,
+                (
+                    'a[href*="/login"][href*="ref_cta=Sign+in"]:visible',
+                    'header a[href="/login"]:visible',
+                    'header a[href*="/login"]:visible',
+                    'a[href="/login"]:visible',
+                ),
+            )
+            if link is not None:
+                break
+            time.sleep(0.6)
+        if link is None:
+            try:
+                cand = page.get_by_role(
+                    "link", name=re.compile(r"^\s*sign\s*in\s*$", re.I)
+                )
+                for i in range(min(cand.count(), 6)):
+                    el = cand.nth(i)
+                    if el.is_visible():
+                        link = el
+                        break
+            except Exception:
+                pass
+        if link is None:
+            log("[login] home page-e visible 'Sign in' link pawa jayni; abar chesta...")
+            time.sleep(1.5)
+            continue
+        time.sleep(random.uniform(1.0, 2.4))
+        log("[login] home page-e 'Sign in' link pawa gese; click korchi...")
+        try:
+            human_mouse_click(
+                page, link, reason="'Sign in' click korchi (GitHub home page theke)"
+            )
+        except Exception as e:
+            log(f"[login] Sign in human click warning: {e}; locator click chesta...")
+            try:
+                link.click(timeout=6000)
+            except Exception as ce:
+                log(f"[login] Sign in click fail: {ce}")
+                continue
+        tclick = time.time()
+        wait_budget = max(8.0, min(25.0, timeout - (time.time() - t_start)))
+        while time.time() - tclick < wait_budget:
+            if _github_login_form_ready(page):
+                log(
+                    "[login] home page theke Sign in click -> login page ready: "
+                    f"{(page.url or '')[:100]}"
+                )
+                return True
+            kind = None
+            try:
+                kind = detect_challenge(page)
+            except Exception:
+                pass
+            if kind == "datadome":
+                log(
+                    "[login] Sign in click-er por DataDome drag verification esheche; "
+                    "auto drag chesta korchi..."
+                )
+                try:
+                    res = drag_datadome(page)
+                    log(f"[login] auto drag result: {res}")
+                except Exception as de:
+                    log(f"[login] auto drag warning: {de}")
+                tclick = time.time()
+                continue
+            time.sleep(0.6)
+        log("[login] Sign in click-er por login form ready hoyni; abar chesta...")
+        time.sleep(1.5)
+
+    # 3) Fallback: direct login URL
+    try:
+        log("[login] fallback: direct https://github.com/login open korchi...")
+        page.goto(GITHUB_LOGIN_URL, wait_until="domcontentloaded", timeout=60000)
+        time.sleep(1.5)
+        if _github_login_form_ready(page) or get_logged_in_user(page):
+            log(f"[login] fallback login page ready: {(page.url or '')[:100]}")
+            return True
+    except Exception as e:
+        log(f"[login] fallback goto warning: {e}")
+    return _github_login_form_ready(page)
+
+
 def github_login(page, login_id, password, username=None, timeout=LOGIN_TIMEOUT):
     """Log in to GitHub. Skipped automatically if already logged in."""
     page.bring_to_front()
     log("[login] GitHub login page open korchi...")
-    try:
-        page.goto("https://github.com/login", wait_until="domcontentloaded", timeout=60000)
-    except Exception as e:
-        log(f"[login] goto warning: {e}")
-    time.sleep(2)
+    open_github_login_like_human(page)
+    time.sleep(1.5)
 
     current = get_logged_in_user(page)
     if current and username and current.lower() != username.lower():
@@ -6726,11 +6857,8 @@ def github_login(page, login_id, password, username=None, timeout=LOGIN_TIMEOUT)
             "logout kore abar login korbo."
         )
         github_logout(page)
-        try:
-            page.goto("https://github.com/login", wait_until="domcontentloaded", timeout=60000)
-        except Exception as e:
-            log(f"[login] goto warning after logout: {e}")
-        time.sleep(2)
+        open_github_login_like_human(page, timeout=45)
+        time.sleep(1.5)
         current = get_logged_in_user(page)
     if current:
         if username and current.lower() != username.lower():
