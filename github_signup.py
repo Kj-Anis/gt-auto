@@ -13596,6 +13596,164 @@ def select_proton_free_plan_raw(page):
 
 
 
+
+def _solve_proton_email_verification_raw(page, port, timeout=150):
+    """Proton 'Human Verification' dialog-e CAPTCHA tab na thakle Email tab
+    diye verification kore (temp-mail address + 6-digit code)."""
+    log("[verify] Email verification fallback: temp-mail diye Proton code verify korchi...")
+    email_tab_js = (
+        "(()=>{const bs=[...document.querySelectorAll('button[role=\"tab\"]')].filter(b=>b.offsetWidth>0);"
+        " let e=bs.find(b=>/email/i.test(b.getAttribute('data-testid')||''));"
+        " if(!e) e=bs.find(b=>/^email$/i.test((b.innerText||'').trim()));"
+        " if(!e) return null; const r=e.getBoundingClientRect();"
+        " return {x:r.x+r.width/2,y:r.y+r.height/2,sel:e.getAttribute('aria-selected')};})()"
+    )
+    et = page.eval(email_tab_js)
+    if not et:
+        raise RuntimeError("Email verification tab pawa jayni.")
+    if et.get("sel") != "true":
+        page.click(et["x"], et["y"], human=False)
+        time.sleep(1.0)
+    tm = _raw_temp_mail_connect(port)
+    try:
+        _raw_temp_mail_go_inbox(tm, timeout=20)
+    except Exception:
+        pass
+    addr = _raw_temp_mail_address(tm, timeout=60)
+    try:
+        baseline_ids = {r.get("id") for r in (_raw_temp_mail_rows(tm) or []) if r.get("id")}
+    except Exception:
+        baseline_ids = set()
+    try:
+        t = _raw_page_target(port, "account.proton.me/mail/signup") or _raw_page_target(port, "account.proton.me")
+        if t and t.get("id"):
+            _cdp_http_json(port, f"/json/activate/{t['id']}")
+    except Exception:
+        pass
+    time.sleep(0.6)
+    filled = page.eval(
+        "(()=>{const e=document.querySelector('#email'); if(!e) return 'no_input';"
+        " const setter=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;"
+        " setter.call(e, %s);"
+        " e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true}));"
+        " return e.value;})()" % json.dumps(addr)
+    )
+    if filled != addr:
+        raise RuntimeError(f"Email verification field fill hoyni ({filled!r}).")
+    time.sleep(1.0)
+    btn_js = (
+        "(()=>{const bs=[...document.querySelectorAll('button')].filter(b=>b.offsetWidth>0);"
+        " const b=bs.find(x=>/get verification code/i.test((x.innerText||'').trim())); if(!b) return null;"
+        " const r=b.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2,dis:!!b.disabled};})()"
+    )
+    btn = page.eval(btn_js)
+    if not btn:
+        raise RuntimeError("'Get verification code' button pawa jayni.")
+    t0 = time.time()
+    while btn and btn.get("dis") and time.time() - t0 < 12:
+        time.sleep(0.5)
+        btn = page.eval(btn_js) or btn
+    if not btn or btn.get("dis"):
+        raise RuntimeError("'Get verification code' button disabled.")
+    page.click(btn["x"], btn["y"])
+    log(f"[verify] Proton verification code pathano holo -> {addr}; temp-mail inbox-e wait korchi...")
+    t0 = time.time()
+    while time.time() - t0 < 20:
+        if page.eval("!!document.querySelector('#verification')"):
+            break
+        time.sleep(0.5)
+    code = None
+    t0 = time.time()
+    last_refresh = 0.0
+    while time.time() - t0 < timeout and not code:
+        try:
+            rows = _raw_temp_mail_rows(tm) or []
+        except Exception:
+            rows = []
+        for r in rows:
+            if not r.get("id") or r.get("id") in baseline_ids:
+                continue
+            low = (r.get("txt") or "").lower()
+            if "proton" in low or "verif" in low or "code" in low or "no-reply" in low:
+                try:
+                    body = _raw_temp_mail_open_and_read(tm, r["id"], timeout=25)
+                except Exception:
+                    body = ""
+                m = re.search(r"\b(\d{6})\b", body or "")
+                if m:
+                    code = m.group(1)
+                    log(f"[verify] Proton email verification code pawa gyeche (temp-mail, {len(code)} digits)")
+                    break
+                try:
+                    tm.send("Page.navigate", {"url": TEMP_MAIL_URL})
+                except Exception:
+                    pass
+                time.sleep(2.0)
+        if code:
+            break
+        if time.time() - last_refresh > 12.0:
+            last_refresh = time.time()
+            try:
+                tm.send("Page.navigate", {"url": TEMP_MAIL_URL})
+            except Exception:
+                pass
+        time.sleep(2.0)
+    if not code:
+        raise RuntimeError("Temp-mail-e Proton verification code pawa jayni.")
+    try:
+        t = _raw_page_target(port, "account.proton.me/mail/signup") or _raw_page_target(port, "account.proton.me")
+        if t and t.get("id"):
+            _cdp_http_json(port, f"/json/activate/{t['id']}")
+    except Exception:
+        pass
+    time.sleep(0.6)
+    filled = page.eval(
+        "(()=>{const e=document.querySelector('#verification'); if(!e) return 'no_input';"
+        " const setter=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;"
+        " setter.call(e, %s);"
+        " e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true}));"
+        " return e.value;})()" % json.dumps(code)
+    )
+    if filled != code:
+        raise RuntimeError(f"Verification code field fill hoyni ({filled!r}).")
+    time.sleep(1.0)
+    btxt = page.eval(
+        "JSON.stringify([...document.querySelectorAll('button')].filter(b=>b.offsetWidth>0).map(b=>{const r=b.getBoundingClientRect(); return {txt:(b.innerText||'').trim().slice(0,40), x:r.x+r.width/2, y:r.y+r.height/2, dis:!!b.disabled}}))"
+    ) or "[]"
+    arr = json.loads(btxt)
+    btn = None
+    for b in arr:
+        if not b["dis"] and re.search(r"\bverify\b|verify code|create account|continue|confirm", b["txt"], re.I):
+            btn = b
+            break
+    if btn is None:
+        for b in arr:
+            if not b["dis"] and re.search(r"verif|code", b["txt"], re.I):
+                btn = b
+                break
+    if not btn:
+        raise RuntimeError("Verification code submit button pawa jayni.")
+    page.click(btn["x"], btn["y"])
+    t0 = time.time()
+    while time.time() - t0 < 45:
+        time.sleep(1.0)
+        try:
+            txt = page.eval("document.body.innerText") or ""
+        except Exception:
+            txt = ""
+        low = txt.lower()
+        if "verification successful" in low or "preparing your recovery phrase" in low or "recovery phrase" in low:
+            return True
+        if "invalid" in low or "incorrect" in low or "expired" in low:
+            raise RuntimeError("Proton email verification code reject koreche.")
+        try:
+            if page.eval("!!document.querySelector('#understood-recovery-necessity') || !!document.querySelector('#displayName') || (location.href||'').includes('mail.proton.me')"):
+                return True
+        except Exception:
+            pass
+    raise RuntimeError("Proton email verification success confirm hoyni.")
+
+
 def start_proton_signup_raw(cdp, port):
     """Proton Mail signup first part — raw CDP diye (Playwright chara):
     Free plan -> username unique (icon-size-4 color-success) -> password/confirm
@@ -13816,6 +13974,11 @@ def start_proton_signup_raw(cdp, port):
             " return e||null;})()"
         )
         cap_info = None
+        email_tab_present = False
+        email_tab_js = (
+            "(()=>{const bs=[...document.querySelectorAll('button[role=\"tab\"]')].filter(b=>b.offsetWidth>0);"
+            " return bs.some(b=>/email/i.test(b.getAttribute('data-testid')||'') || /^email$/i.test((b.innerText||'').trim()));})()"
+        )
         t0 = time.time()
         while time.time() - t0 < 45:
             cap_info = page.eval(
@@ -13824,35 +13987,53 @@ def start_proton_signup_raw(cdp, port):
             )
             if cap_info:
                 break
+            try:
+                email_tab_present = bool(page.eval(email_tab_js))
+            except Exception:
+                email_tab_present = False
+            if email_tab_present:
+                break
             time.sleep(0.5)
-        if not cap_info:
+        if not cap_info and email_tab_present:
+            log("[verify] CAPTCHA tab nei; Email verification dialog pawa gyeche — temp-mail diye verify korchi...")
+            ok_email = _solve_proton_email_verification_raw(page, port)
+            if not ok_email:
+                raise RuntimeError("Proton Email verification pass koreni.")
+            log("[verify] Proton Email verification: OK")
+            try:
+                tail_txt = " ".join((page.eval("document.body.innerText") or "").split())
+                log(f"[verify] verification-er por page: {tail_txt[:350]!r}")
+            except Exception:
+                pass
+        elif not cap_info:
             raise RuntimeError("Human Verification dialog-e CAPTCHA tab pawa jayni.")
-        if cap_info.get("sel") != "true":
-            for attempt in range(1, 4):
-                ri = page.eval(
-                    "(()=>{const e=" + cap_js + "; if(!e) return null; const r=e.getBoundingClientRect();"
-                    " return {x:r.x+r.width/2,y:r.y+r.height/2};})()"
-                )
-                if not ri:
-                    break
-                page.click(ri["x"], ri["y"], human=False)
-                time.sleep(random.uniform(0.8, 1.3))
-                sel = page.eval(
-                    "(()=>{const e=" + cap_js + "; return !!(e && e.getAttribute('aria-selected')==='true');})()"
-                )
-                if sel:
-                    break
-                time.sleep(0.4)
-        time.sleep(random.uniform(1.8, 2.6))
-        ok_captcha = solve_proton_captcha_raw(page, max_attempts=4)
-        if not ok_captcha:
-            raise RuntimeError("Proton CAPTCHA verification pass koreni.")
-        log("[verify] Proton CAPTCHA verification: OK")
-        try:
-            tail_txt = " ".join((page.eval("document.body.innerText") or "").split())
-            log(f"[captcha] verification-er por page: {tail_txt[:350]!r}")
-        except Exception:
-            pass
+        else:
+            if cap_info.get("sel") != "true":
+                for attempt in range(1, 4):
+                    ri = page.eval(
+                        "(()=>{const e=" + cap_js + "; if(!e) return null; const r=e.getBoundingClientRect();"
+                        " return {x:r.x+r.width/2,y:r.y+r.height/2};})()"
+                    )
+                    if not ri:
+                        break
+                    page.click(ri["x"], ri["y"], human=False)
+                    time.sleep(random.uniform(0.8, 1.3))
+                    sel = page.eval(
+                        "(()=>{const e=" + cap_js + "; return !!(e && e.getAttribute('aria-selected')==='true');})()"
+                    )
+                    if sel:
+                        break
+                    time.sleep(0.4)
+            time.sleep(random.uniform(1.8, 2.6))
+            ok_captcha = solve_proton_captcha_raw(page, max_attempts=4)
+            if not ok_captcha:
+                raise RuntimeError("Proton CAPTCHA verification pass koreni.")
+            log("[verify] Proton CAPTCHA verification: OK")
+            try:
+                tail_txt = " ".join((page.eval("document.body.innerText") or "").split())
+                log(f"[captcha] verification-er por page: {tail_txt[:350]!r}")
+            except Exception:
+                pass
         email = f"{chosen}@proton.me"
         # Recovery phrase screen -> display name -> Proton Mail inbox login
         finish_proton_login_raw(page, email)
