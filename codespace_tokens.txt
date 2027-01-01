@@ -1,0 +1,3 @@
+# GitHub classic personal access tokens (scope: codespace, expiration: No expiration)
+# email | username | token | note | created_at
+soniaa80@proton.me | soniabanu1987 | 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 | codespace-token-soniabanu1987-0101183203 | 2027-01-01 18:32:30
