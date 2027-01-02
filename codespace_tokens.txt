@@ -1,3 +1,4 @@
 # GitHub classic personal access tokens (scope: codespace, expiration: No expiration)
 # email | username | token | note | created_at
 soniaa80@proton.me | soniabanu1987 | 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 | codespace-token-soniabanu1987-0101183203 | 2027-01-01 18:32:30
+david.morgan37@proton.me | davidmorgan7611 | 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 | codespace-token-davidmorgan7611-01020440 | 2027-01-02 04:42:00
