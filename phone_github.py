@@ -235,60 +235,26 @@ def _scroll_until(ph, predicate, max_swipes=8, amount=0.45, wait=0.9):
 # ---------------------------------------------------------------------------
 def emulator_cdp_available(cdp_url: str = DEFAULT_CDP_URL) -> bool:
     try:
-        with urllib.request.urlopen(cdp_url.rstrip("/") + "/json/version", timeout=2.5) as r:
-            return bool(json.loads(r.read().decode("utf-8", "replace")))
+        from platform_helper import cdp_available
+
+        return cdp_available(cdp_url)
     except Exception:
-        return False
+        try:
+            with urllib.request.urlopen(cdp_url.rstrip("/") + "/json/version", timeout=2.5) as r:
+                return bool(json.loads(r.read().decode("utf-8", "replace")))
+        except Exception:
+            return False
 
 
 def ensure_emulator_browser(cdp_url: str = DEFAULT_CDP_URL, log=_DEFAULT_LOG) -> bool:
-    """Launch the Chromium that hosts the AI Studio applet if it is not running."""
-    if emulator_cdp_available(cdp_url):
-        return True
-    try:
-        port = int(re.search(r":(\d+)", cdp_url).group(1))
-    except Exception:
-        port = 9222
-    exe = (
-        os.environ.get("GT_BROWSER_BIN")
-        or next(
-            (p for p in ("/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome") if os.path.exists(p)),
-            None,
-        )
-    )
-    if not exe:
-        log("[phone] emulator Chromium binary pawa jayni.")
-        return False
-    cmd = [
-        exe,
-        "--user-data-dir=/tmp/aist_profile",
-        f"--remote-debugging-port={port}",
-        "--remote-allow-origins=*",
-        "--no-first-run",
-        "--no-default-browser-check",
-        "--password-store=basic",
-        "--no-sandbox",
-        "--disable-gpu",
-        "about:blank",
-    ]
-    log(f"[phone] Chromium remote-debugging port {port} bondho; applet browser launch korchi...")
-    try:
-        subprocess.Popen(
-            cmd,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )
-    except Exception as e:
-        log(f"[phone] emulator browser launch fail: {e}")
-        return False
-    t0 = time.time()
-    while time.time() - t0 < 25:
-        if emulator_cdp_available(cdp_url):
-            return True
-        time.sleep(1.0)
-    return False
+    """Delegate platform/env-specific browser launch to platform_helper.
+
+    Windows / Linux / InstaBox / Railway each have their own bootstrap helper
+    scripts under ``helpers/``; this function only invokes the shared helper.
+    """
+    from platform_helper import launch_emulator_browser
+
+    return launch_emulator_browser(cdp_url=cdp_url, log=log)
 
 
 # ---------------------------------------------------------------------------

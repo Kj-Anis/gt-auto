@@ -13,7 +13,20 @@
 # Profile: browser_profile/ (gitignored; cleared between cycles except Google cookies)
 # Secrets: config_local.py (or env GITHUB_PASSWORD / PROTON_PASSWORD / GMAIL_VERIFY_BASE)
 set -euo pipefail
-cd "$(dirname "$(readlink -f "$0")")"
+ROOT="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+
+# Delegating launcher: OS/environment-specific bootstrap lives in helpers/.
+# Set GT_HELPER_ACTIVE=1 to call this core runner directly from a helper.
+if [ "${GT_HELPER_ACTIVE:-}" != "1" ]; then
+  if env | grep -q '^RAILWAY' || [ -e /opt/railway ] || [ -e /railway ] \
+     || [ -f /data/home/MACHINE.md ] || [[ "$(hostname 2>/dev/null || true)" == instabox-* ]]; then
+    exec bash "$ROOT/helpers/instabox_railway.sh" "$@"
+  else
+    exec bash "$ROOT/helpers/linux.sh" "$@"
+  fi
+fi
+
+cd "$ROOT"
 
 MODE="headed"
 DISPLAY_OVERRIDE=""

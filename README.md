@@ -459,9 +459,13 @@ Android phone diye GitHub signup + login + classic `codespace` PAT flow cholay.
   - `1` / `true` — phone fallback enabled
   - `0` / `false` — phone fallback bondho (purono desktop-only behavior)
 - **Emulator browser**: env `GT_EMULATOR_CDP_URL` default `http://127.0.0.1:9222`.
-  Port bondho thakle `phone_github.py` `/tmp/aist_profile` diye Chromium launch
-  kore AI Studio applet tab khule. AI Studio applet-er Google login `/tmp/aist_profile`-e
-  thaka dorkar.
+  OS/environment-specific bootstrap alada helper script-e ache:
+  - Windows — `helpers/windows.ps1` (`run.bat` eita call kore)
+  - Local Linux — `helpers/linux.sh`
+  - InstaBox + Railway — `helpers/instabox_railway.sh` (`run.sh` auto-detect kore call kore)
+  Detail: `helpers/README.md`. Helper port bondho thakle per-environment profile
+  diye Chromium launch kore AI Studio applet tab khule; AI Studio applet-er
+  Google login profile-e thaka dorkar.
 - **Flow**: desktop Proton signup + recovery verify (ager moto) → GitHub desktop
   try → blocked hole phone e `github.com/signup` → launch code desktop Proton
   inbox tab theke pora → phone e code verify + login → `settings/tokens/new` →
