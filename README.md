@@ -441,4 +441,36 @@ Ei sompurno cycle koto bar loop korate chan? (0 = endless):
   DB-r Google/Gmail host-er cookie row gulo rakha hoy; baki sob cookie row
   delete kora hoy.
 - `codespace_tokens.txt`-e asol token (ghp_...) thake — eta public korben na.
-- Kono error hole `debug/` folder-e screenshot ebong page text save hoy.
+  Ei file `.gitignore`-e ache ar public repo-e track kora hoy na. Token privately
+  rakhte `gt-auto-private` repo-r moto private storage use korun.
+- Kono error hole `debug/` folder-e screenshot ebong page text check korun.
+
+## Virtual Android phone fallback (AI Studio emulator)
+
+Desktop GitHub signup DataDome block kore dile (usually `Access is temporarily
+restricted` / `signup form load hoyni`), script automatically AI Studio virtual
+Android phone diye GitHub signup + login + classic `codespace` PAT flow cholay.
+
+- **File**: `phone_github.py` (phone GitHub signup + PAT), `emulator_phone.py`
+  (DDA virtual phone driver: OCR/tap/swipe), `emulator_captcha.py` (phone drag
+  CAPTCHA), `emu_proton.py` (phone Proton signup prototype).
+- **Enable/disable**: env `GT_USE_EMULATOR` =
+  - `auto` (default) — desktop block hole phone fallback try korbe
+  - `1` / `true` — phone fallback enabled
+  - `0` / `false` — phone fallback bondho (purono desktop-only behavior)
+- **Emulator browser**: env `GT_EMULATOR_CDP_URL` default `http://127.0.0.1:9222`.
+  Port bondho thakle `phone_github.py` `/tmp/aist_profile` diye Chromium launch
+  kore AI Studio applet tab khule. AI Studio applet-er Google login `/tmp/aist_profile`-e
+  thaka dorkar.
+- **Flow**: desktop Proton signup + recovery verify (ager moto) → GitHub desktop
+  try → blocked hole phone e `github.com/signup` → launch code desktop Proton
+  inbox tab theke pora → phone e code verify + login → `settings/tokens/new` →
+  Note + `No expiration` + only `codespace` scope → Generate token → screenshot
+  OCR + GitHub API validate kore token `codespace_tokens.txt`-e save + state-e
+  `token_done=true` write.
+- **Result**: phone flow shesh hole `run_account_setup` (desktop profile/repo/
+  codespace) skip kore cycle cleanup hoy, karon desktop browser e GitHub
+  DataDome-blocked; account + token ready state-e save thake.
+- **Note**: token file local e save hoy, public repo-e push hoy na. Private repo
+  ba onno private storage-e copy korte hoy manually/separately upload korun.
+

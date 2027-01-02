@@ -162,6 +162,14 @@ GT_HEADLESS = os.environ.get("GT_HEADLESS", "").strip().lower() in ("1", "true",
 GT_PROFILE_DIR = os.environ.get("GT_PROFILE_DIR", "").strip()
 GT_WINDOW_SIZE = os.environ.get("GT_WINDOW_SIZE", "").strip() or ("1920,1080" if GT_HEADLESS else "1600,1000")
 
+# --- Virtual Android phone emulator fallback (AI Studio applet) ---
+# "auto" = desktop GitHub signup DataDome-blocked hole phone emulator fallback try korbe
+# "1"/"true" = phone emulator use korbe; "0"/"false" = bondho
+GT_USE_EMULATOR = os.environ.get("GT_USE_EMULATOR", "auto").strip().lower()
+GT_EMULATOR_CDP_URL = os.environ.get(
+    "GT_EMULATOR_CDP_URL", "http://127.0.0.1:9222"
+).strip()
+
 # --- Human-like speed (robot-er moto fast na lage) ---
 HUMAN_LIKE_SPEED = True            # False = purano fast typing
 HUMAN_TYPE_MIN_DELAY_MS = 45       # protiti character-er minimum typing delay (ms)
@@ -14883,6 +14891,117 @@ def run_github_signup_with_proton_phase(port, proton_email, password):
         return username, code
 
 
+def _emulator_enabled():
+    v = str(globals().get("GT_USE_EMULATOR", "auto") or "auto").strip().lower()
+    if v in ("0", "false", "no", "off", "disable", "disabled"):
+        return False
+    return True
+
+
+def _is_github_blocked_error(exc):
+    low = f"{type(exc).__name__}: {exc}".lower()
+    return any(
+        k in low
+        for k in (
+            "access is temporarily restricted",
+            "temporarily restricted",
+            "signup form load hoyni",
+            "datadome",
+        )
+    )
+
+
+def run_emulator_github_signup_and_token(
+    port, proton_email, password, username=None
+):
+    """Desktop GitHub DataDome-block hole virtual Android phone diye GitHub
+    signup + login + classic codespace PAT create kore token file-e save kore.
+
+    Proton account desktop flow-e agei create hoye ache; launch code desktop
+    Proton inbox tab theke pora hoy. Returns result dict."""
+    from phone_github import emulator_github_signup_and_token as _phone_flow
+
+    username = username or generate_github_username()
+    log(
+        f"[emulator] {proton_email}: virtual Android phone diye GitHub signup + "
+        f"codespace PAT flow shuru (username={username})..."
+    )
+
+    def _save_token(email, user, token, note, created_at):
+        append_token_record(email, user, token, note, created_at)
+        save_state(
+            email,
+            username=user,
+            password=password,
+            account_created=True,
+            signup_done=True,
+            logged_in=True,
+            token_done=True,
+            token_note=note,
+            token_created_at=created_at,
+            token_file=str(TOKEN_FILE),
+            token_scope=TOKEN_SCOPE,
+            token_verified=True,
+            token_pushed_public=False,
+        )
+
+    result = _phone_flow(
+        proton_email=proton_email,
+        password=password,
+        username=username,
+        launch_code_reader=lambda: wait_github_launch_code_in_proton_raw(
+            port, timeout=GMAIL_CODE_TIMEOUT, proton_email=proton_email
+        ),
+        token_save_callback=_save_token,
+        log=log,
+        cdp_url=GT_EMULATOR_CDP_URL,
+    )
+    save_state(
+        proton_email,
+        username=result["username"],
+        code=result.get("code") or "",
+        password=password,
+        account_created=True,
+        signup_done=True,
+        logged_in=True,
+        token_done=True,
+        token_note=result.get("note") or "",
+        token_created_at=result.get("created_at") or "",
+        token_file=str(TOKEN_FILE),
+        token_scope=TOKEN_SCOPE,
+        token_verified=True,
+        token_pushed_public=False,
+    )
+    log(
+        f"[emulator] GitHub signup + PAT COMPLETE (phone): username={result['username']} | "
+        f"token note={result.get('note')} (value hidden)"
+    )
+    return result
+
+
+def run_github_signup_with_proton_or_emulator(port, proton_email, password):
+    """Try desktop signup; if DataDome/block error and emulator is enabled,
+    automatically fall back to the virtual Android phone flow.
+
+    Returns (username, code, emulator_used)."""
+    try:
+        username, code = run_github_signup_with_proton_phase(
+            port, proton_email, password
+        )
+        return username, code, False
+    except Exception as e:
+        if not (_emulator_enabled() and _is_github_blocked_error(e)):
+            raise
+        log(
+            f"[emulator] Desktop GitHub signup blocked ({type(e).__name__}: {str(e)[:160]}); "
+            "virtual Android phone fallback use korchi..."
+        )
+        result = run_emulator_github_signup_and_token(
+            port, proton_email, password
+        )
+        return result["username"], result.get("code") or "", True
+
+
 def run_github_post_signup_setup(port, username, proton_email, password):
     """Proton Mail diye GitHub account toiri howar por ager moto baki kaj:
     login -> natural browse -> random order e (profile / repo+file) ->
@@ -15113,9 +15232,10 @@ def run_one_cycle(opera_exe, profile_dir, launch_fresh_after=True):
             "GitHub account create korchi..."
         )
         gh_username = gh_code = None
+        emulator_used = False
         try:
-            gh_username, gh_code = _call_with_network_retry(
-                run_github_signup_with_proton_phase,
+            gh_username, gh_code, emulator_used = _call_with_network_retry(
+                run_github_signup_with_proton_or_emulator,
                 port,
                 proton_email,
                 PASSWORD,
@@ -15125,6 +15245,7 @@ def run_one_cycle(opera_exe, profile_dir, launch_fresh_after=True):
             log(
                 f"[verify] GitHub account create COMPLETE: username={gh_username} "
                 f"| email={proton_email}"
+                + (" (virtual Android phone)" if emulator_used else "")
             )
         except Exception as e:
             LAST_CYCLE_ERROR = f"{type(e).__name__}: {e}"
@@ -15148,6 +15269,44 @@ def run_one_cycle(opera_exe, profile_dir, launch_fresh_after=True):
         # Ekhane kono somoshya hole baki sob skip kore browser data clear (cycle abort).
         success = False
         cycle_aborted = False
+        if emulator_used:
+            token_rec = find_saved_token(proton_email, gh_username) or {}
+            token_note = token_rec.get("note") or ""
+            save_state(
+                proton_email,
+                username=gh_username,
+                password=PASSWORD,
+                account_created=True,
+                signup_done=True,
+                account_ready=True,
+                account_partial=False,
+                last_error="",
+                last_done_at=time.strftime("%Y-%m-%d %H:%M:%S"),
+                flow_stage="COMPLETE",
+                flow_next_step="Cycle complete — cleanup",
+                flow_done_steps=(
+                    "Proton account create + login; Proton recovery email verify; "
+                    "GitHub account create + classic codespace PAT (phone emulator)"
+                ),
+                flow_remaining_steps="",
+            )
+            log("")
+            log("=" * 64)
+            log("ALL DONE (virtual Android phone GitHub + PAT flow)")
+            log(f"  account email : {proton_email}")
+            log(f"  proton inbox  : {proton_info.get('proton_inbox_url') or '-'}")
+            log(f"  username      : {gh_username}")
+            log("  password      : (hidden)")
+            log(f"  profile       : https://github.com/{gh_username}")
+            log(
+                f"  token         : {token_note} (scope=codespace, No expiration, "
+                f"saved in {TOKEN_FILE.name}, value hidden)"
+            )
+            log("=" * 64)
+            log("Cycle complete. Opera browser data clear kore fresh kora hocche (Gmail login rakha hobe)...")
+            return _cycle_end_cleanup(
+                opera_exe, profile_dir, True, False, launch_fresh_after
+            )
         try:
             (
                 repo_url,

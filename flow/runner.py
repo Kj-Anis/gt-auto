@@ -394,7 +394,7 @@ def _resume_github_code_verification(core, port, proton_email):
         return username, code
 
 
-def _handle_github_signup_stage(core, port, info):
+def _handle_github_signup_stage(core, port, info, opera_exe=None, profile_dir=None, launch_fresh_after=True):
     proton_email = info.get("proton_email") or ""
     if not proton_email:
         acct = info.get("account") or {}
@@ -402,6 +402,7 @@ def _handle_github_signup_stage(core, port, info):
     if not proton_email:
         raise RuntimeError("GitHub signup stage-e Proton account email detect kora jayni.")
     resume_code_screen = bool(info.get("github_code_screen"))
+    emulator_used = False
     if resume_code_screen:
         code_email = (info.get("github_code_email") or "").strip().lower()
         if code_email and code_email != proton_email.lower():
@@ -451,16 +452,73 @@ def _handle_github_signup_stage(core, port, info):
         )
         gh_username = None
         try:
-            gh_username, _gh_code = core.run_github_signup_with_proton_phase(
-                port, proton_email, core.PASSWORD
-            )
+            signup_fn = getattr(core, "run_github_signup_with_proton_or_emulator", None)
+            if signup_fn is not None:
+                gh_username, _gh_code, emulator_used = signup_fn(
+                    port, proton_email, core.PASSWORD
+                )
+            else:
+                gh_username, _gh_code = core.run_github_signup_with_proton_phase(
+                    port, proton_email, core.PASSWORD
+                )
             core.log(
                 f"[verify] GitHub account create COMPLETE: username={gh_username} | email={proton_email}"
+                + (" (virtual Android phone)" if emulator_used else "")
             )
         except Exception as e:
             core.log(f"[error] GitHub account create failed: {type(e).__name__}: {e}")
             _dump_signup_debug(core, port)
             raise
+    if emulator_used:
+        token_rec = core.find_saved_token(proton_email, gh_username) or {}
+        token_note = token_rec.get("note") or ""
+        core.save_state(
+            proton_email,
+            username=gh_username,
+            code=_gh_code,
+            password=core.PASSWORD,
+            account_created=True,
+            signup_done=True,
+            logged_in=True,
+            token_done=True,
+            token_note=token_note,
+            token_created_at=token_rec.get("created_at") or "",
+            token_file=str(core.TOKEN_FILE),
+            token_scope=core.TOKEN_SCOPE,
+            token_verified=True,
+            token_pushed_public=False,
+            account_ready=True,
+            account_partial=False,
+            last_error="",
+            last_done_at=_ts(),
+            **_flow_fields(
+                "COMPLETE",
+                "Cycle complete — cleanup",
+                evidence=[f"GitHub username={gh_username}"],
+                done_steps=[
+                    "Proton account create + login",
+                    "Proton recovery email verify",
+                    "GitHub account create + classic codespace PAT (phone emulator)",
+                ],
+                remaining_steps=[],
+            ),
+        )
+        core.log("")
+        core.log("=" * 64)
+        core.log("ALL DONE (virtual Android phone GitHub + PAT flow)")
+        core.log(f"  account email : {proton_email}")
+        core.log(f"  username      : {gh_username}")
+        core.log("  password      : (hidden)")
+        core.log(
+            f"  token         : {token_note} (scope=codespace, No expiration, "
+            f"saved in {core.TOKEN_FILE.name}, value hidden)"
+        )
+        core.log("=" * 64)
+        if opera_exe is not None and profile_dir is not None:
+            return core._cycle_end_cleanup(
+                opera_exe, profile_dir, True, False, launch_fresh_after
+            )
+        return None
     core.save_state(
         proton_email,
         username=gh_username,
@@ -620,7 +678,16 @@ def resume_cycle(core, port, info, opera_exe, profile_dir, launch_fresh_after=Tr
             if stage == "PROTON_RECOVERY":
                 _handle_proton_recovery_stage(core, port, info)
             elif stage == "GITHUB_SIGNUP":
-                _handle_github_signup_stage(core, port, info)
+                _signup_rc = _handle_github_signup_stage(
+                    core,
+                    port,
+                    info,
+                    opera_exe=opera_exe,
+                    profile_dir=profile_dir,
+                    launch_fresh_after=launch_fresh_after,
+                )
+                if isinstance(_signup_rc, int):
+                    return _signup_rc
             elif stage == "GITHUB_SETUP":
                 return _handle_github_setup_stage(
                     core, port, info, opera_exe, profile_dir, launch_fresh_after
